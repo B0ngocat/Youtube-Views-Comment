@@ -90,13 +90,30 @@ function serveStdio(handle) {
         process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) + '\n');
         continue;
       }
-      handle(msg).then(
-        (res) => res && process.stdout.write(JSON.stringify(res) + '\n'),
-        (e) => msg.id !== undefined && process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: e.message } }) + '\n')
-      );
+      pending++;
+      handle(msg)
+        .then(
+          (res) => res && process.stdout.write(JSON.stringify(res) + '\n'),
+          (e) => msg.id !== undefined && process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: e.message } }) + '\n')
+        )
+        .finally(() => {
+          pending--;
+          if (ended) finish();
+        });
     }
   });
-  process.stdin.on('end', () => process.exit(0));
+  // A client that sends its requests and then closes stdin (one call per run) still gets every answer, whole: exit only when no call
+  // is running and stdout has been flushed. Exiting at once cut a long answer's reply off part way (a 188-character write_text is
+  // about 150 KB of SVG), which the client saw as a crash.
+  let pending = 0;
+  let ended = false;
+  const finish = () => {
+    if (pending === 0) process.stdout.write('', () => process.exit(0));
+  };
+  process.stdin.on('end', () => {
+    ended = true;
+    finish();
+  });
 }
 
 /**

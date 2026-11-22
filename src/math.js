@@ -393,12 +393,30 @@
       return Math.abs(shift) < 0.02 * sc ? box : boxOf(clone(box.strokes, 0, shift, 1, 1));
     }
 
+    // The size of the writer's own +, in x-heights (the larger side of its ink box), or null: a drawn x is sized to it, because the
+    // stand-in on its own (0.7 x-heights) came out visibly smaller than the + and = around it and read as a dot or a letter x.
+    const plusSizes = (style.byChar.get('+') || []).filter((u) => u.strokes.length).map((u) => Math.max(u.box.maxX - u.box.minX, u.box.maxY - u.box.minY));
+    plusSizes.sort((a, b) => a - b);
+    const PLUS = plusSizes.length ? plusSizes[plusSizes.length >> 1] : null;
+
+    /** A drawn x as big as the writer's + (its arms on the diagonals of a box 0.85 of the +), and never under 0.8 x-heights. */
+    function likePlus(box, sc) {
+      const m = measure(box.strokes);
+      const size = Math.max(m.maxX - m.minX, m.maxY - m.minY);
+      const want = Math.min(1.6, Math.max(0.8, PLUS ? 0.85 * PLUS : 0.8)) * sc;
+      if (!(size > 0) || Math.abs(want - size) < 0.02 * sc) return box;
+      const k = want / size;
+      const cy = (m.minY + m.maxY) / 2;
+      return boxOf(box.strokes.map((s) => ({ taperStart: s.taperStart, taperEnd: s.taperEnd, pts: s.pts.map((p) => ({ x: (p.x - m.minX) * k, y: cy + (p.y - cy) * k, w: p.w })) })));
+    }
+
     /** A box for a single symbol: the writer's own if they have written it, else a stand-in. */
     function symbol(c, sc, up, down) {
       const have = style.byChar.get(c);
       const mine = have && have.length >= (OPERATORS.has(c) ? 2 : 1) ? written(c, sc) : null;
       if (mine) return OPERATORS.has(c) ? onAxis(mine, sc) : mine;
-      const stand = standIn(c, sc, up, down);
+      let stand = standIn(c, sc, up, down);
+      if (stand && c === '×') stand = likePlus(stand, sc);
       if (stand) {
         ctx.standIns.add(c);
         const placed = OPERATORS.has(c) ? onAxis(stand, sc) : stand;

@@ -393,7 +393,7 @@ function createTools(config) {
     const r1 = (v) => (Math.round(v * 10) / 10).toString();
     const bits = [`${label}: written at ${placed.xhPt.toFixed(1)} pt${seed === null || seed === undefined ? '' : typeof seed === 'string' ? ' (' + seed + ')' : ' (seed ' + seed + ')'}`];
     if (placed.wrapped) bits.push(`WRAPPED onto ${placed.lines} lines`);
-    const stop = box.blocker && box.growTo > box.h - 0.01 ? ` (it may not grow into the printed text "${box.blocker.text.slice(0, 40)}" at y = ${r1(box.blocker.y)})` : '';
+    const stop = box.blocker && box.growTo > box.h - 0.01 ? (box.blocker.rule ? ` (it may not grow past the printed line at y = ${r1(box.blocker.y)})` : ` (it may not grow into the printed text "${box.blocker.text.slice(0, 40)}" at y = ${r1(box.blocker.y)})`) : '';
     if (placed.grown) bits.push(`box GROWN downward from ${r1(placed.grown.from)} to ${r1(placed.grown.to)} pt (it now ends at y = ${r1(box.y + placed.grown.to)})${placed.grown.to >= box.growTo - 1 ? stop : ''}`);
     if (placed.shrunk && placed.pitch && Math.abs(placed.shrunk.to - placed.pitch.to) < 0.05) bits.push(`SHRUNK from ${r1(placed.shrunk.from)} to ${r1(placed.shrunk.to)} pt (${Math.round((100 * placed.shrunk.to) / placed.shrunk.from)}% of the size asked for) because the printed lines are only ${r1(placed.pitch.step)} pt apart`);
     else if (placed.shrunk) bits.push(`SHRUNK from ${r1(placed.shrunk.from)} to ${r1(placed.shrunk.to)} pt (${Math.round((100 * placed.shrunk.to) / placed.shrunk.from)}% of the size asked for) because wrapping${box.growTo > box.h ? ' and growing' : ''} was not enough${stop}`);
@@ -807,6 +807,17 @@ function createTools(config) {
               if (t.x < box.x + box.w && t.x + t.w > box.x && t.y >= box.y + box.h - 2 && t.y - 4 - box.y < room) {
                 room = t.y - 4 - box.y;
                 blocker = t;
+              }
+            }
+            // and a printed line under the whole width of the box (the bottom edge of a table cell, the next answer's line): writing
+            // never runs through it. An answer on ruled lines writes on them instead (lineStep), and follow_lines: false says to write
+            // across them, so then they do not stop it.
+            if (!pl.step && ans.follow_lines !== false) {
+              for (const r of (printed[page] && printed[page].rules) || []) {
+                if (r.x <= box.x + 2 && r.x + r.w >= box.x + box.w - 2 && r.y > box.y + box.h + 0.5 && r.y - 2 - box.y < room) {
+                  room = r.y - 2 - box.y;
+                  blocker = { rule: true, y: r.y };
+                }
               }
             }
           }

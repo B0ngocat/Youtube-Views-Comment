@@ -175,3 +175,48 @@ test('the server can be told the person’s own letter height and pen; every cal
   const svgOf = async (args) => textOf(await call(plain, 'write_text', Object.assign({ text: 'the box', format: 'svg', letter_height_pt: 6 }, args)));
   assert.notEqual(await svgOf({ pen_pt: 1.4 }), await svgOf({ pen_pt: 0.7 }));
 });
+
+test('a client that sends its calls and closes stdin still gets every reply, whole (a long answer was cut off: "crash at ~180 characters")', () => {
+  const { spawnSync } = require('child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hw-flush-'));
+  fs.writeFileSync(path.join(tmp, 'my-handwriting.json'), S.toJSON(tightRaws));
+  const long = 'the quick brown fox jumps over the lazy dog and then the quick fox jumps home again over the lazy dog while we went home with the box and then the dog sleeps over the quick brown fox again';
+  const calls = [long, 'the box', long + ' ' + long].map((text, i) => JSON.stringify({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name: 'write_text', arguments: { text, format: 'svg' } } }));
+  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'mcp', 'server.js'), '--samples', path.join(tmp, 'my-handwriting.json'), '--out', path.join(tmp, 'out'), '--no-cache'], { input: calls.join('\n') + '\n', encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120000 });
+  const replies = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(replies.map((x) => x.id).sort(), [1, 2, 3]);
+  for (const x of replies) assert.match(x.result.content[0].text, /^<svg[\s\S]*<\/svg>/, 'a whole SVG');
+});
+
+test('a drawn x is as big as the writer\'s own +, not a small letter x', () => {
+  const plus = M.layout(tight, '+', O);
+  const times = M.layout(tight, '\\times', O);
+  const size = (l) => {
+    const x = xs(l.strokes);
+    const y = ys(l.strokes);
+    return Math.max(Math.max(...x) - Math.min(...x), Math.max(...y) - Math.min(...y));
+  };
+  assert.ok(times.standIns.includes('×'));
+  assert.ok(size(times) > 0.75 * size(plus) && size(times) < 1.1 * size(plus), `x ${(size(times) / 34).toFixed(2)} against + ${(size(plus) / 34).toFixed(2)} x-heights`);
+  assert.ok(size(times) >= 0.75 * 34, 'and never smaller than about an x-height');
+});
+
+test('an answer in a cell does not grow through the printed line under it', async () => {
+  const PDFLib = require('../vendor/pdf-lib.min.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hw-cell-'));
+  const doc = await PDFLib.PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  // a table: rows 24 pt high, lines across at y (from the top) 100, 124, 148
+  for (const y of [100, 124, 148]) page.drawLine({ start: { x: 50, y: 792 - y }, end: { x: 400, y: 792 - y }, thickness: 0.6 });
+  for (const x of [50, 150, 400]) page.drawLine({ start: { x, y: 792 - 100 }, end: { x, y: 792 - 148 }, thickness: 0.6 });
+  const pdf = path.join(tmp, 'table.pdf');
+  fs.writeFileSync(pdf, await doc.save());
+  const samples = path.join(tmp, 'my-handwriting.json');
+  fs.writeFileSync(samples, S.toJSON(tightRaws));
+  const srv = createServer({ samples, out: path.join(tmp, 'out') });
+  const r = await srv({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'fill_pdf', arguments: { pdf, answers: [{ page: 1, x: 154, y: 102, width: 240, height: 20, text: 'the quick brown fox jumps over the lazy dog and the box' }] } } });
+  const t = r.result.content.map((c) => c.text).join('\n');
+  assert.ok(!r.result.isError, t);
+  assert.doesNotMatch(t, /GROWN downward from 20 to (2[5-9]|[3-9]\d)/, 'not past the line at 124: ' + t);
+  assert.match(t, /may not grow past the printed line at y = 124|fits as it is|SHRUNK/);
+});
