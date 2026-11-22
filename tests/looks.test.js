@@ -220,3 +220,25 @@ test('an answer in a cell does not grow through the printed line under it', asyn
   assert.doesNotMatch(t, /GROWN downward from 20 to (2[5-9]|[3-9]\d)/, 'not past the line at 124: ' + t);
   assert.match(t, /may not grow past the printed line at y = 124|fits as it is|SHRUNK/);
 });
+
+test('fill_pdf writes a long answer (pdf-lib ran out of stack on one path of 250+ characters of writing)', async () => {
+  const PDFLib = require('../vendor/pdf-lib.min.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hw-long-'));
+  const doc = await PDFLib.PDFDocument.create();
+  doc.addPage([612, 792]);
+  const pdf = path.join(tmp, 'blank.pdf');
+  fs.writeFileSync(pdf, await doc.save());
+  const samples = path.join(tmp, 'my-handwriting.json');
+  fs.writeFileSync(samples, S.toJSON(tightRaws));
+  const srv = createServer({ samples, out: path.join(tmp, 'out') });
+  const text = 'the quick brown fox jumps over the lazy dog and then the dog went home with the box '.repeat(10).trim(); // about 850 characters
+  const r = await srv({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'fill_pdf', arguments: { pdf, answers: [{ page: 1, x: 50, y: 60, width: 500, height: 40, text }] } } });
+  const t = r.result.content.map((c) => c.text).join('\n');
+  assert.ok(!r.result.isError, t);
+  // pieces are whole subpaths and add up to the same path
+  const d = Sheet.inkPath(Sheet.layoutBox(tight, { page: 0, x: 0, y: 0, w: 500, h: 400, text, kind: 'text', xhPt: 9.5, seed: 1, auto: false }, {}), { pen: 1, constant: true });
+  const pieces = Sheet.pathPieces(d, 20000);
+  assert.ok(pieces.length > 3);
+  assert.equal(pieces.join(''), d);
+  assert.ok(pieces.every((p) => p.startsWith('M') && p.length <= 20000 + 5000));
+});

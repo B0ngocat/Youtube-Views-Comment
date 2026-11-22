@@ -188,15 +188,37 @@
       if (!page) continue;
       if (page.getRotation().angle % 360 !== 0) throw new Error('Page ' + (box.page + 1) + ' is rotated, and rotated pages are not supported yet.');
       const view = page.getCropBox ? page.getCropBox() : page.getMediaBox();
-      page.drawSvgPath(inkPath(placed, look), {
-        x: view.x + box.x - placed.dx * placed.K,
-        y: view.y + view.height - (box.y - placed.dy * placed.K),
-        scale: placed.K,
-        color: PDFLib.rgb(r, g, b),
-        borderWidth: 0,
-      });
+      // In pieces: pdf-lib turns a path into operators and pushes them all in one call (push(...ops)), which runs out of stack
+      // past about 120,000 operators, so an answer of 250 characters or more failed with "Maximum call stack size exceeded".
+      // Each piece is whole subpaths filled the same way, so the ink is the same as one path.
+      for (const d of pathPieces(inkPath(placed, look))) {
+        page.drawSvgPath(d, {
+          x: view.x + box.x - placed.dx * placed.K,
+          y: view.y + view.height - (box.y - placed.dy * placed.K),
+          scale: placed.K,
+          color: PDFLib.rgb(r, g, b),
+          borderWidth: 0,
+        });
+      }
     }
     return doc.save();
+  }
+
+  /** SVG path data cut into pieces of whole subpaths (each starts with M), each at most about `max` characters. */
+  function pathPieces(d, max) {
+    const limit = max || 60000;
+    if (d.length <= limit) return [d];
+    const out = [];
+    let cur = '';
+    for (const sub of d.split(/(?=M)/)) {
+      if (cur && cur.length + sub.length > limit) {
+        out.push(cur);
+        cur = '';
+      }
+      cur += sub;
+    }
+    if (cur) out.push(cur);
+    return out;
   }
 
   /** A PDF with one page that is the given picture (PNG or JPEG bytes), 612 pt wide, so a photo of a worksheet works like a PDF. */
@@ -210,7 +232,7 @@
     return doc.save();
   }
 
-  const api = { layoutBox, writeInk, inkPath, penFor, pdfFromImage, hexToRgb, DEFAULT_XH_PT, MIN_XH_PT, ENGINE_XH, PEN_PER_XH };
+  const api = { layoutBox, writeInk, inkPath, pathPieces, penFor, pdfFromImage, hexToRgb, DEFAULT_XH_PT, MIN_XH_PT, ENGINE_XH, PEN_PER_XH };
   root.HW = root.HW || {};
   root.HW.sheet = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
