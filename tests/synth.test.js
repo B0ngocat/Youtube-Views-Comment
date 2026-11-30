@@ -333,3 +333,29 @@ test('bounce adds a small up and down (1.5 unless asked otherwise), is the same 
   const lines = (strokes) => strokes.length;
   assert.equal(lines(run(1)), lines(run(0)), 'no stroke is added or lost');
 });
+
+test('the same digit example used twice on a page is not the same ink twice (turned, stretched and bent a little each time)', () => {
+  const { writeWord } = require('./synth-writer');
+  const st = S.buildStyle(['the', 'quick', 'brown', 'fox', '7', '1', '2', '3', '45', '67', '89', '70'].map((w, i) => writeWord(w, { style: 'print', seed: 60 + i })));
+  const d = (st.byChar.get('7') || [])[0];
+  assert.ok(d, 'the writer has a 7');
+  const lay = Y.layout(st, '7 7 7', { xh: 34, width: 900, seed: 3, bounce: 0, pins: [[d.id], [d.id], [d.id]] });
+  assert.ok(lay.words.every((w) => w.ids[0] === d.id), 'the same example each time');
+  // each copy's points, moved to start at 0,0, against the first copy's: the mean distance in x-heights
+  const per = lay.words.map((w) => lay.strokes.filter((s) => s.pts.every((p) => p.x >= w.spans[0][0] - 25 && p.x <= w.spans[0][1] + 25)));
+  const norm = (ss) => {
+    const pts = ss.flatMap((s) => s.pts);
+    const x0 = Math.min(...pts.map((p) => p.x));
+    const y0 = Math.min(...pts.map((p) => p.y));
+    return pts.map((p) => [p.x - x0, p.y - y0]);
+  };
+  const first = norm(per[0]);
+  for (const other of per.slice(1).map(norm)) {
+    const n = Math.min(first.length, other.length);
+    let sum = 0;
+    for (let k = 0; k < n; k++) sum += Math.hypot(first[k][0] - other[k][0], first[k][1] - other[k][1]);
+    const mean = sum / n / 34;
+    assert.ok(mean > 0.04, `copies differ by ${mean.toFixed(3)} x-heights (the wobble alone gives about 0.015, invisible on paper)`);
+    assert.ok(mean < 0.15, `but only a little: ${mean.toFixed(3)}`);
+  }
+});

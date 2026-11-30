@@ -272,7 +272,7 @@ test('letters too tall for the rules are made smaller, within min_size_ratio, an
 
 test('mixed and math answers follow the rules, and tall math that breaks the spacing is reported, not hidden', async () => {
   const pdf = await sheet();
-  const m = await fill({ pdf, on_missing: 'fallback', answers: [ans({ page: 2, after_text: '7.', kind: 'math', text: '\\frac{a}{b}' })] });
+  const m = await fill({ pdf, on_missing: 'fallback', answers: [ans({ page: 2, after_text: '7.', kind: 'math', text: '\\frac{a+b}{a+b}' })] });
   assert.ok(!m.result.isError, textOf(m));
   assert.match(textOf(m), /follows 4 printed lines, 20\.0 pt apart/);
   const ok = await fill({ pdf, on_missing: 'fallback', answers: [ans({ page: 2, after_text: '7.', kind: 'mixed', text: 'oxen $x = a$\noven cure\nmoon sew' })] });
@@ -412,7 +412,7 @@ async function tallCase(pitch, text, n) {
   return { t: textOf(r), lines };
 }
 const onRule = (line, ruleY) => Math.abs(line.bottom - (ruleY - 0.45 * 9.5)) < 1.6;
-const FRAC = 'oxen $\\frac{a}{b}$ sun\noven cure\nmoon sew';
+const FRAC = 'oxen $\\frac{a+b}{a+b}$ sun\noven cure\nmoon sew';
 
 test('a fraction on line 1 of a mixed answer: every line ends on a rule, in order', async () => {
   const { t, lines } = await tallCase(24, FRAC, 8);
@@ -452,12 +452,12 @@ test('a simple fraction over ordinary x-height words: no rule skipped, no shrink
 });
 
 test('a tall letter right under the denominator skips a rule (reported); the same letter away from the fraction does not', async () => {
-  const under = await tallCase(24, 'oxen $\\frac{a}{b}$\noxen hhhhhh\nmoon sew', 6);
+  const under = await tallCase(24, 'oxen $\\frac{a+b}{a+b}$\noxen hhhhhh\nmoon sew', 6);
   assert.match(under.t, /line 2 skips a ruled line/);
   const rules = [0, 1, 2, 3, 4, 5].map((k) => 62 + 24 * k);
   const k2 = rules.findIndex((y) => onRule(under.lines[1], y));
   assert.ok(k2 >= 2, 'line 2 is on a later rule: ' + k2);
-  const away = await tallCase(24, 'oxen $\\frac{a}{b}$\nhh oxen\nmoon sew', 6);
+  const away = await tallCase(24, 'oxen $\\frac{a+b}{a+b}$\nhh oxen\nmoon sew', 6);
   assert.ok(!/skips|NOT on/.test(away.t), away.t);
   [62, 86, 110].forEach((y, k) => assert.ok(onRule(away.lines[k], y), `away: line ${k + 1}: ${JSON.stringify(away.lines[k])}`));
 });
@@ -469,7 +469,7 @@ test('an integral with limits over ordinary words still skips a rule', async () 
 });
 
 test('a skipped rule counts as a rule: it does not fit when the rules run out', async () => {
-  const { t } = await tallCase(24, 'oxen $\\frac{a}{b}$\noxen hhhhhh\nmoon sew', 3);
+  const { t } = await tallCase(24, 'oxen $\\frac{a+b}{a+b}$\noxen hhhhhh\nmoon sew', 3);
   assert.match(t, /DOES NOT FIT|SHRUNK/);
 });
 

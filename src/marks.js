@@ -17,7 +17,7 @@
 
   const G = typeof require !== 'undefined' ? require('./geometry') : root.HW.geometry;
 
-  const TYPES = ['circle', 'tick', 'cross', 'underline', 'strike', 'box', 'arrow', 'line'];
+  const TYPES = ['circle', 'tick', 'cross', 'underline', 'strike', 'box', 'arrow', 'line', 'scribble'];
   const ENGINE_XH = 34; // the engine's own letter height in layout pixels (sheet.js ENGINE_XH): K = xh / ENGINE_XH
   const DEFAULT_XH = 9.5;
 
@@ -130,6 +130,31 @@
     return [along(x0, y + jit(rng, 0.08) * xh, x1, y + jit(rng, 0.15) * xh, rng, xh)];
   }
 
+  /**
+   * A word scribbled out, as the owner does on their homework: one stroke going back and forth over the rectangle in tight loops,
+   * left to right and back, two or three times, so the word under it cannot be read. A little past the ends, and not a neat block.
+   */
+  function scribble(m, rng, xh) {
+    const x0 = m.x - (0.15 + 0.2 * rng()) * xh;
+    const x1 = m.x + m.w + (0.1 + 0.2 * rng()) * xh;
+    const top = m.y - 0.1 * xh;
+    const bot = m.y + m.h + 0.1 * xh;
+    const passes = 3;
+    const pitch = (0.2 + 0.08 * rng()) * xh; // how far along each zig goes: tight, so the word under it is gone
+    const ctrl = [];
+    for (let k = 0; k < passes; k++) {
+      const n = Math.max(3, Math.ceil((x1 - x0) / pitch));
+      const ph = rng();
+      for (let i = 0; i <= n; i++) {
+        const t = i === 0 || i === n ? i / n : (i + ph - 0.5) / n; // every pass reaches both ends
+        const x = k % 2 === 0 ? x0 + (x1 - x0) * t : x1 - (x1 - x0) * t;
+        const up = i % 2 === 0;
+        ctrl.push([x + jit(rng, 0.08 * xh), (up ? top : bot) + jit(rng, 0.12 * (bot - top))]);
+      }
+    }
+    return [shape(ctrl, rng, { amp: 0.05 * xh, wave: 6, round: 1 })];
+  }
+
   /** A rectangle drawn round the target in one stroke: the corners are a little off and rounded, and the end overshoots the start. */
   function box(m, rng, xh) {
     const p = 0.3 * xh + 0.5;
@@ -199,7 +224,7 @@
     }
     need(m, ['x', 'y', 'w', 'h']);
     if (!(m.w > 0 && m.h > 0)) throw new Error(`mark of type ${m.type} needs a width and height above 0`);
-    const f = { circle, tick, cross, underline, strike, box }[m.type];
+    const f = { circle, tick, cross, underline, strike, box, scribble }[m.type];
     return { type: m.type, strokes: f(m, rng, xh) };
   }
 

@@ -143,7 +143,14 @@ test('with too few numbers to learn from, digits still never touch', () => {
   style.clearance = { median: 0.02, sd: 0 }; // a writer who packs their letters: nearest-ink spacing alone would put digits 0.02 apart
   for (const seed of [1, 2, 3, 4, 5]) {
     const l = Y.layout(style, '13', { xh: 34, width: 900, seed, messiness: 0, variation: 0, wordReuse: 0 });
-    assert.ok(gapOf(l) >= 0.14 * 34, 'seed ' + seed + ': gap ' + (gapOf(l) / 34).toFixed(2) + ' x-heights');
+    // the ink of the two digits (each digit a little turned and bent now, so their boxes overlap more than their ink: measure the ink)
+    const mid = (l.words[0].spans[0][1] + l.words[0].spans[1][0]) / 2;
+    const meanX = (st) => st.pts.reduce((a, p) => a + p.x, 0) / st.pts.length;
+    const left = l.strokes.filter((st) => meanX(st) < mid).flatMap((st) => st.pts);
+    const right = l.strokes.filter((st) => meanX(st) >= mid).flatMap((st) => st.pts);
+    let near = Infinity;
+    for (const a of left) for (const b of right) near = Math.min(near, Math.hypot(a.x - b.x, a.y - b.y));
+    assert.ok(near >= 0.14 * 34, 'seed ' + seed + ': the ink is ' + (near / 34).toFixed(2) + ' x-heights apart');
   }
 });
 

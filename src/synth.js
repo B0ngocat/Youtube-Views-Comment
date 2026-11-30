@@ -403,18 +403,24 @@
    * A letter the writer has only a few examples of (a capital X, the E and L that open a line) comes out the same every time, whatever the
    * seed. A copy a little turned, stretched and sheared makes each use its own. Never the original (units are cached).
    */
-  function jitterUnit(u, rng) {
-    const rot = (rng() - 0.5) * 0.22;
-    const sx = 1 + (rng() - 0.5) * 0.12;
-    const sy = 1 + (rng() - 0.5) * 0.1;
-    const sh = (rng() - 0.5) * 0.12;
+  function jitterUnit(u, rng, amount) {
+    const k = amount === undefined ? 1 : amount;
+    const rot = (rng() - 0.5) * 0.22 * k * (k < 1 ? 0.5 : 1); // a digit turns less (about 2.5 degrees): it leans with its row
+    const sx = 1 + (rng() - 0.5) * 0.12 * k;
+    const sy = 1 + (rng() - 0.5) * 0.1 * k;
+    const sh = (rng() - 0.5) * 0.12 * k;
+    // and, for a digit (amount under 1), a slow bend through it, so two copies of one example differ in their curves, not only in
+    // their angle. Letters draw nothing more from the stream, so they are drawn as before.
+    const bend = k < 1 ? 0.045 * k : 0;
+    const ph = bend ? rng() * 6.283 : 0;
+    const ph2 = bend ? rng() * 6.283 : 0;
     const cx = (u.box.minX + u.box.maxX) / 2;
     const cy = (u.box.minY + u.box.maxY) / 2;
     const c = Math.cos(rot);
     const sn = Math.sin(rot);
     const map = (p) => {
-      const x = (p.x - cx) * sx;
-      const y = (p.y - cy) * sy;
+      const x = (p.x - cx) * sx + bend * Math.sin(2.1 * (p.y - cy) + ph);
+      const y = (p.y - cy) * sy + bend * Math.sin(2.3 * (p.x - cx) + ph2);
       return { ...p, x: cx + x * c - y * sn + sh * y, y: cy + y * c + x * sn };
     };
     const dir = (e) => {
@@ -447,7 +453,7 @@
     let prev = null;
     const spans = []; // where each letter's ink starts and ends, along the word
     for (const ch of choices) {
-      const u = ch.thin && !ch.flip && !ch.accent ? jitterUnit(ch.unit, rng) : ch.flip ? turnedUnit(ch.unit) : ch.unit;
+      const u = ch.thin && !ch.flip && !ch.accent ? jitterUnit(ch.unit, rng, ch.thin) : ch.flip ? turnedUnit(ch.unit) : ch.unit;
       const sc = ch.scale;
       let conn = !!prev && prev.unit.exit.mid && u.entry.mid && prev.sc === 1 && sc === 1;
       // a little up and down from letter to letter (opts.bounce); a letter that carries on a recorded one keeps its lift
@@ -707,7 +713,10 @@
     const choices = chooseUnits(style, chars, crng, ctx, use);
     if (!choices.length) return null;
     // a letter with only a few examples gets a little turn and stretch each time it is used
-    for (const c of choices) if (!c.flip && !c.accent && (style.byChar.get(c.unit.ch) || []).length <= 4 && /[A-Za-z]/.test(c.unit.ch)) c.thin = true;
+    for (const c of choices) if (!c.flip && !c.accent && (style.byChar.get(c.unit.ch) || []).length <= 4 && /[A-Za-z]/.test(c.unit.ch)) c.thin = 1;
+    // A digit is nearly always one of the writer's few single digits (four each in the user's data), so a page of working shows the
+    // same four 2s again and again, copies to the pixel. Each use gets a smaller turn, stretch and bend of its own.
+    for (const c of choices) if (!c.flip && !c.accent && !c.thin && /[0-9]/.test(c.unit.ch)) c.thin = 0.8;
     const arng = G.mulberry32((seed ^ 0x9e3779b9) >>> 0);
     const strokes = assemble(choices, style.liftGap, style.clearance, arng, { digit: style.digitClearance, dot: style.dotClearance, bounce: ctx.bounce, brng: ctx.bounce > 0 ? G.mulberry32((seed ^ 0x5bd1e995) >>> 0) : null });
     const spans = strokes.spans;
@@ -963,6 +972,7 @@
     const R = style.rhythm && style.rhythm.learned ? style.rhythm : null;
     const k = R ? Math.min(3.5, Math.max(0, o.messiness / 0.3)) : 0;
     const ctx = { variation: o.variation, messiness: o.messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: !!o.fallbackGlyphs, rhythm: !!R, wordReuse: o.wordReuse, wordUse: new Map(), neat: 4 * o.neatness, bounce: o.bounce };
+    remember(ctx, o.memory);
     const xh = o.xh;
     const margin = o.margin != null ? o.margin : xh * 1.2;
     const lineH = o.lineHeight * xh;
@@ -1003,11 +1013,14 @@
 
     // opts.hand: a line written by hand does not start exactly under the one before. Its own stream, so the letters do not change.
     const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
+    // and it rises a little to the right, as the owner's rows do on paper (1 to 2 degrees; y is down here, so up is negative)
+    const rise = () => (hrng && !o.snapLines ? -(0.012 + 0.01 * G.gaussian(hrng)) : 0); // not on printed ruled lines: it follows them
+    slope += rise();
     const newLine = () => {
       line++;
       x = margin + (hrng ? (hrng() * 2 - 1) * 0.35 * xh : 0);
       lineStart = x;
-      slope = pickSlope();
+      slope = pickSlope() + rise();
       wordOff = 0;
       liftState = 0;
       lastGap = null;
@@ -1210,10 +1223,22 @@
     }
     const result = { width: o.width, height, strokes: strokesOut, words: wordsOut, missing: Array.from(ctx.missing), substituted: Array.from(ctx.substituted), baselines, xh, lineHeightPx: lineH };
     if (lineInk) result.lineInk = lineInk;
+    if (o.memory) result.memory = { usage: ctx.usage, wordUse: ctx.wordUse };
     return result;
   }
 
-  const api = { layout, redoLayout, MARK_OPEN, MARK_CLOSE, synthWord, chooseUnits, assemble, deform, checkText, glyphUnit, cutReturnStroke, accentStrokes };
+  /**
+   * opts.memory = {usage, wordUse}: what earlier pieces of writing on the same page used (the examples, and the recorded words pasted
+   * whole), so this one avoids them too. Each answer of a filled page used to start afresh, and "the" in thirty answer boxes was the
+   * same recorded "the" thirty times. Copied in, never changed here: the caller keeps the result's .memory of the drawing it keeps.
+   */
+  function remember(ctx, memory) {
+    if (!memory) return;
+    for (const [k, v] of memory.usage || []) ctx.usage.set(k, v);
+    for (const [k, v] of memory.wordUse || []) ctx.wordUse.set(k, v);
+  }
+
+  const api = { remember, layout, redoLayout, MARK_OPEN, MARK_CLOSE, synthWord, chooseUnits, assemble, deform, checkText, glyphUnit, cutReturnStroke, accentStrokes };
   root.HW = root.HW || {};
   root.HW.synth = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

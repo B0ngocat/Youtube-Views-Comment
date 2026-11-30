@@ -44,17 +44,17 @@ test('an exponent is smaller than its base and sits higher', () => {
 });
 
 test('a fraction stacks the numerator over the denominator with a bar between', () => {
-  const l = lay(String.raw`\frac{b}{b}`);
+  const l = lay(String.raw`\frac{b+b}{b+b}`);
   const single = inkBox(lay('b').strokes);
   const all = inkBox(l.strokes);
-  assert.ok(all.h > single.h * 1.9, 'two letters tall plus the bar');
+  assert.ok(all.h > single.h * 1.6, 'two letters tall plus the bar');
   const bar = l.strokes.find((s) => inkBox([s]).w > 0.8 * all.w && inkBox([s]).h < 6);
   assert.ok(bar, 'a long, nearly flat bar stroke');
 });
 
 test('brackets stretch to cover what is inside them', () => {
   const small = inkBox(lay('(b)').strokes);
-  const tall = inkBox(lay(String.raw`(\frac{b}{b})`).strokes);
+  const tall = inkBox(lay(String.raw`(\frac{b+b}{b+b})`).strokes);
   assert.ok(tall.h > small.h * 1.4, 'bracket around a fraction is taller than around a letter');
 });
 
@@ -190,7 +190,7 @@ test('a bracket the writer drew tall on the pad is brought to about 1.2 digits, 
   const digits = M.inline(st, '7', { seed: 1 });
   const paren = M.inline(st, '(x)', { seed: 1 });
   assert.ok(paren.up + paren.down < 1.35 * (digits.up + digits.down) + 0.05, `brackets ${(paren.up + paren.down).toFixed(2)} high against a digit of ${(digits.up + digits.down).toFixed(2)}`);
-  const tall = M.inline(st, '(\\frac{1}{x})', { seed: 1 });
+  const tall = M.inline(st, '(\\frac{x+1}{x+1})', { seed: 1 });
   assert.ok(tall.up + tall.down > paren.up + paren.down + 0.8, 'round a fraction they still stretch');
 });
 
@@ -201,4 +201,21 @@ test('a comma keeps clear of the digit or letter before it, and a space after it
   assert.ok(comma.length, 'the comma is drawn');
   const left = Math.min(...comma.flatMap((st) => st.pts.map((p) => p.x)));
   assert.ok(left > x.w + 0.09, `the comma starts ${(left - x.w).toFixed(2)} x-heights after the x`);
+});
+
+test('a small fraction (1/2, x/n, 1/x^2) is written small, as the owner writes it; one with more in it is near full size', () => {
+  const h = (t) => inkBox(lay(t).strokes).h;
+  const one = h('b');
+  assert.ok(h('b/b') < 1.75 * one, `b/b is ${(h('b/b') / one).toFixed(2)} letters tall`);
+  assert.ok(h('(b+b)/(b+b)') > 1.75 * one, `(b+b)/(b+b) is ${(h('(b+b)/(b+b)') / one).toFixed(2)}`);
+});
+
+test('an exponent is about 0.6 of the writing it sits on', () => {
+  const base = M.inline(style, 'x', { seed: 3 });
+  const both = M.inline(style, 'x^x', { seed: 3 });
+  const sup = both.strokes.filter((st) => Math.min(...st.pts.map((p) => p.x)) > base.w);
+  const ys = sup.flatMap((st) => st.pts.map((p) => p.y));
+  const hb = Math.max(...base.strokes.flatMap((st) => st.pts.map((p) => p.y))) - Math.min(...base.strokes.flatMap((st) => st.pts.map((p) => p.y)));
+  const r = (Math.max(...ys) - Math.min(...ys)) / hb;
+  assert.ok(r > 0.45 && r < 0.68, 'the exponent x is ' + r.toFixed(2) + ' of the x under it');
 });

@@ -292,7 +292,7 @@ function createTools(config) {
   }
 
   /** Check and lay out one piece of writing. Writes nothing. Returns what renderOne needs, and the characters that block it. */
-  async function prepare(a) {
+  async function prepare(a, memory) {
     if (typeof a.text !== 'string' || !a.text.trim()) throw new Error('text is required.');
     banEmDash(a.text, '');
     const { style } = await load();
@@ -303,7 +303,7 @@ function createTools(config) {
     if (a.redo !== undefined) box.redo = redoOf(a.redo, '', kind);
     const chk = checkPlain(style, a, kind);
     if (chk.missing.length) return { a, format, chk, missing: chk.missing };
-    const placed = Sheet.layoutBox(style, box, Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a) }));
+    const placed = Sheet.layoutBox(style, box, Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory }));
     const missing = kind !== 'text' ? mathMissing(a.text, placed) : placed.missing.map((ch) => ({ ch, code: 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'), words: wordsWith(a.text, ch), standIn: false }));
     return { a, format, chk, placed, missing, unknown: kind !== 'text' ? placed.unknown : [] };
   }
@@ -436,7 +436,7 @@ function createTools(config) {
   }
 
   // ---- pen marks (fill_pdf `marks`) ---------------------------------------------------------------
-  const MARK_WORD = { circle: 'round', box: 'round', underline: 'under', strike: 'through', tick: 'on', cross: 'on' };
+  const MARK_WORD = { circle: 'round', box: 'round', underline: 'under', strike: 'through', tick: 'on', cross: 'on', scribble: 'over' };
   const r1m = (v) => (Math.round(v * 10) / 10).toFixed(1);
 
   /** Checks each mark, finds its target, draws it, pushes {box, placed} onto items and returns one report line per mark. Throws before anything is drawn if one is wrong. */
@@ -666,10 +666,11 @@ function createTools(config) {
         const prepared = [];
         const problems = [];
         const texProblems = [];
+        const memory = { usage: new Map(), wordUse: new Map() }; // the items are one page: a word pasted in one is not pasted again in the next
         for (const [i, item] of a.items.entries()) {
           const merged = Object.assign({}, shared, item);
           try {
-            const p = await prepare(merged);
+            const p = await prepare(merged, memory);
             prepared.push({ merged, p });
             if (p.missing.length) problems.push({ where: `item ${i + 1}`, missing: p.missing });
             if (p.unknown && p.unknown.length) texProblems.push({ where: `item ${i + 1}`, text: merged.text, unknown: p.unknown });
@@ -735,7 +736,7 @@ function createTools(config) {
               required: ['page', 'type'],
               properties: {
                 page: { type: 'integer', description: 'From 1.' },
-                type: { type: 'string', enum: Marks.TYPES.concat(['sign_chart']), description: 'circle: a loop round the target. tick: a check mark inside it. cross: an X inside it. underline: a line under it. strike: a line through it. box: a rectangle round it. arrow, line: from x1,y1 to x2,y2. sign_chart: a number line for a derivative test, drawn the way the person does on every such problem (arrow heads at both ends, a tick per critical number with the number under it, + or - over each piece): give x, y (the line), width, points and signs.' },
+                type: { type: 'string', enum: Marks.TYPES.concat(['sign_chart']), description: 'circle: a loop round the target. tick: a check mark inside it. cross: an X inside it. underline: a line under it. strike: a line through it. box: a rectangle round it. scribble: scribbled out (tight loops back and forth over it, as the person crosses out a mistake; aim it at a rectangle round a few words of your own writing). arrow, line: from x1,y1 to x2,y2. sign_chart: a number line for a derivative test, drawn the way the person does on every such problem (arrow heads at both ends, a tick per critical number with the number under it, + or - over each piece): give x, y (the line), width, points and signs.' },
                 points: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the critical numbers in order, as math ("-1", "0", "\\frac{\\pi}{6}"). Evenly spaced along the line.' },
                 signs: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the sign of the derivative on each piece, one more than points ("+", "-", "+"). Leave a piece empty with "".' },
                 label: { type: 'string', description: "sign_chart: optional name at the left end, as math (f' or f'')." },
@@ -800,7 +801,8 @@ function createTools(config) {
           return { w: v.width, h: v.height };
         });
         const charts = expandSignCharts(a, sizes);
-        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a) });
+        // memory: the answers are one page, so a recorded word or example used in one answer is avoided in the next (synth.remember)
+        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: { usage: new Map(), wordUse: new Map() } });
         const items = [];
         const report = [...charts];
         const problems = [];

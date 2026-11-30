@@ -378,3 +378,24 @@ test('fill_pdf draws a sign_chart mark as pen lines plus writing in the person\'
   assert.match(t, /mark 4 \(page 1\): line from \(/, 'the ticks are reported as marks');
   assert.ok((await inkLength(t.match(/Saved (\S+)/)[1])) > 1);
 });
+
+test('scribble: back and forth over the whole rectangle, a little past its ends, densely enough that the word is gone', () => {
+  const r = { type: 'scribble', x: 100, y: 200, w: 40, h: 9 };
+  const d = M.draw(r, { xh: 8, seed: 2 });
+  assert.equal(d.strokes.length, 1, 'one stroke, as a hand does it');
+  const p = pts(d);
+  const xs = p.map((q) => q.x);
+  const ys = p.map((q) => q.y);
+  assert.ok(Math.min(...xs) < 100 && Math.max(...xs) > 140, 'past both ends');
+  assert.ok(Math.min(...ys) < 201 && Math.max(...ys) > 208, 'top to bottom');
+  // every column of the word is gone over by each of the passes, and along the middle the pen crosses about every point
+  for (let x = 101; x < 139; x += 2) {
+    let crossings = 0;
+    for (let i = 1; i < p.length; i++) if ((p[i - 1].x - x) * (p[i].x - x) < 0) crossings++;
+    assert.ok(crossings >= 3, `column ${x} crossed ${crossings} times`);
+  }
+  let across = 0;
+  for (let i = 1; i < p.length; i++) if ((p[i - 1].y - 204.5) * (p[i].y - 204.5) < 0) across++;
+  assert.ok(across >= 40 / 1.6, `the middle of the word is crossed ${across} times`);
+  assert.notDeepEqual(M.draw(r, { xh: 8, seed: 3 }).strokes, d.strokes, 'another seed, another scribble');
+});

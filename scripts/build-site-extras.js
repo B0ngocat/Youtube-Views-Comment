@@ -114,7 +114,9 @@ Their page, not a generated one (from the owner's real homework next to an AI's)
 small); in kind math a/b is stacked as they write it (dy/dx, x/2; exponents keep the slash; \\slash stays a slash) and typed
 spaces are kept; write the work (f'(x) = ..., factor, solve), not answer-key labels (Der:, CP:, EP:); one statement per row;
 32^2 not "32 squared"; kind mixed for sentences with math; a sign_chart mark (x, y, width, points, signs, label) on every
-increasing/decreasing or extrema problem; use the room in the box. Read "Looking like THEIR page" in FOR-THE-AI.txt.
+increasing/decreasing or extrema problem; use the room in the box; short pieces and arrows, not full sentences; now and then a
+false start crossed out with the scribble mark; give all of a page's answers in ONE fill_pdf call (a recorded word is then not
+pasted twice). Read "Looking like THEIR page" in FOR-THE-AI.txt.
 
 Big pages and picture pages: letter_height_pt defaults to 9.5 (right for letter/A4). On a slide-sized page (1920 or 2560 pt wide,
 a Canva export) scale it with the page, around 16 pt on a 2560 pt page, and compare an x with the print; fill_pdf warns when you do not.

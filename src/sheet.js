@@ -140,6 +140,8 @@
       if (!out.overflow || box.auto === false || xhPt <= floor + 1e-9) break;
       xhPt = Math.max(floor, xhPt * 0.93);
     }
+    // look.memory: the page remembers what this answer used (only the drawing kept: every pass above started from the same memory)
+    if (look && look.memory && out.layout.memory) Object.assign(look.memory, out.layout.memory);
     const lines = out.layout.baselines.length;
     out.wantXh = wantXh;
     out.lines = lines;

@@ -202,6 +202,17 @@ Looking like THEIR page, not a generated one. Before you fill a worksheet, ask f
        but use kind "mixed" for sentences ("discontinuous at $x = -2$") and kind "math" only for lines of working.
      - On the plain-text pages: an answer like "x = -3" alone in the middle of the space next to a graph. They write small, close to
        the question, and circle the final answer when the sheet asks for one (circle mark).
+     - Full sentences ("P(X > 0) is the chance Dave mows more than 0 lawns (at least 1)"). They write short pieces with arrows and
+       labels: "-> max", "x-value", "min" with an arrow (arrow mark) pointing at the thing. Cut every sentence to what a student
+       would actually write down.
+     - Never a mistake. Their pages have a crossed-out start or a scribbled word, a question mark next to something they doubted
+       ("\sqrt{-2} = x?"). Now and then (not on every problem) write a short false start and scribble it out with the scribble mark,
+       then write the right thing after it. Never scribble over a final answer.
+     - Edge-to-edge paragraphs with even spacing. Their writing clusters near the question, with the working, the chart and the
+       answer in different parts of the space.
+     - Since Dec 1 the engine also: avoids pasting the same recorded word or example in two answers of one fill_pdf or write_batch
+       call (so give a page's answers in ONE call), varies every copy of a digit a little, writes small fractions (1/2, x/2) and
+       exponents at the size they write them, and lets rows written by hand rise slightly to the right as theirs do.
   Then look at your page and theirs side by side again before handing it over.
 
 Marks (fill_pdf "marks"): what a person does with a pen besides writing words. Drawn wobbly, in the same pen and ink as the writing,
@@ -210,6 +221,9 @@ Marks (fill_pdf "marks"): what a person does with a pen besides writing words. D
     circle     a loop round the target (a little bigger, a little tilted, not quite closed)    tick   a check mark in the target
     cross      an X in the target       underline  a line under it      strike  a line through it (crossing out)
     box        a rectangle round it     arrow, line  from x1,y1 to x2,y2 (the arrow head is at x2,y2)
+    scribble   a word scribbled out (tight loops back and forth over it, the way the owner crosses out a mistake): aim it at a
+               rectangle round a false start you wrote, e.g. {"page": 1, "type": "scribble", "x": 120, "y": 300, "width": 30,
+               "height": 9}
     sign_chart a number line for a derivative test, as the owner draws one: arrow heads at both ends, a tick per critical number
                with the number written under it in their hand, + or - over each piece, an optional name at the left:
                {"page": 1, "type": "sign_chart", "x": 300, "y": 180, "width": 150, "points": ["-1", "1"],

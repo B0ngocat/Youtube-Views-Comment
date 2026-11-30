@@ -419,6 +419,7 @@
     const messiness = opts.messiness;
     // wordReuse: a word the writer recorded (dy, dx, x, 12) is written back from their own strokes, as in plain text
     const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map(), ids: [], runs: [], runNo: 0 }; // ids: the examples written, in order (a redo compares them)
+    Y.remember(ctx, opts.memory); // what earlier answers on the page used (synth.remember)
     const sample = Y.synthWord(style, 'x', G.mulberry32(1), { variation: 0, messiness: 0, usage: new Map(), missing: new Set(), rhythm: true });
     const ws = sample ? sample.strokes.flatMap((s) => s.pts.map((p) => p.w)).sort((a, b) => a - b) : [1.2];
     const PEN = ws[ws.length >> 1] || 1.2;
@@ -687,9 +688,10 @@
     if (!n.sup && !n.sub && !n.primes) return box;
     const out = [];
     place(out, box, 0, 0);
-    const ssc = sc * 0.7;
+    // measured on the owner's homework: an exponent's digits are about the height of an x (0.55 to 0.6 of a full digit), not 0.7
+    const ssc = sc * 0.6;
     const sup = pre ? pre.sup : n.sup ? row(E, n.sup, ssc) : null;
-    const sub = pre ? pre.sub : n.sub ? row(E, n.sub, ssc) : null;
+    const sub = pre ? pre.sub : n.sub ? row(E, n.sub, sc * 0.65) : null;
     const primes = pre ? pre.primes : [];
     let x = box.w + 0.05 * sc;
     let w = box.w;
@@ -808,7 +810,10 @@
       return { kind: 'run', box };
     }
     if (n.t === 'frac') {
-      const fs = sc * 0.88;
+      // A small fraction (1/2, 3/x, -4/3, 1/x^2) is written small: in the owner's homework the whole of a 1/2 is about one digit tall,
+      // so each part is about 0.6 of the writing round it. A fraction with more in it (3x^2+6x over 2\sqrt{...}) is near full size.
+      const small = (side) => side.length === 1 && ['run', 'sym'].includes(side[0].t) && String(side[0].s || side[0].c || '').length <= 2;
+      const fs = sc * (small(n.a) && small(n.b) ? 0.62 : 0.85);
       const a = row(E, n.a, fs);
       const b = row(E, n.b, fs);
       const w = Math.max(a.w, b.w) + 0.3 * sc;
@@ -924,7 +929,7 @@
       if (hrng) {
         const off = (hrng() * 2 - 1) * (lined ? 0.25 : 0.4);
         if (i > 0) dx = Math.max(dx === 0 ? 0 : -0.25, dx + off);
-        tilt = 0.009 * G.gaussian(hrng); // about half a degree
+        tilt = 0.012 + 0.01 * G.gaussian(hrng); // rising about 0.7 degrees to the right, give or take 0.6: the owner's rows rise 1 to 2
       }
       for (const s of ln.strokes) {
         strokes.push({
@@ -949,6 +954,7 @@
       xh,
       lineHeightPx: o.lineHeight * xh,
       runBoxes: [E.ctx.runs], // the runs written, in order, with the examples each used (redo)
+      memory: o.memory ? { usage: E.ctx.usage, wordUse: E.ctx.wordUse } : undefined,
     };
   }
 
@@ -967,8 +973,10 @@
     return {
       strokes: box.strokes,
       w: box.w,
-      up: box.up,
-      down: box.down,
+      // a fraction counts as tall in a line of text even when a small one stays inside the usual reach: its denominator is a whole
+      // word's width of ink where descenders are, and with no room it touched the ascenders of the line under it
+      up: nodes.some((n) => n.t === 'frac') ? Math.max(box.up, 1.95) : box.up,
+      down: nodes.some((n) => n.t === 'frac') ? Math.max(box.down, 0.95) : box.down,
       lines: parsed.length,
       missing: Array.from(E.ctx.missing),
       unknown: parsed.unknown,

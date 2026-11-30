@@ -137,3 +137,23 @@ test('wrapped lines in an answer box are 3 x-heights apart, so descenders do not
   assert.ok(b.length >= 3, 'it wrapped');
   for (let i = 1; i < b.length; i++) assert.ok(Math.abs(b[i] - b[i - 1] - 3 * Sheet.ENGINE_XH) < 1e-6, 'line ' + i + ': ' + (b[i] - b[i - 1]) / Sheet.ENGINE_XH);
 });
+
+test('answers that share look.memory do not paste the same recorded word again; without it each starts afresh', () => {
+  // three recordings of "the", and whole-word reuse always on, so which recording each answer pastes is the question
+  const st = S.buildStyle(WORDS.concat(['the', 'the']).map((w, i) => writeWord(w, { style: 'print', seed: i + 1 })));
+  const box = (text, seed) => ({ page: 0, x: 0, y: 0, w: 300, h: 60, text, kind: 'text', xhPt: 9.5, seed });
+  const theIds = (placed) => placed.layout.words.find((w) => w && w.text === 'the').ids.join(',');
+  const pair = (mem, seed) => {
+    const lk = Object.assign({}, look, { wordReuse: 1 }, mem ? { memory: { usage: new Map(), wordUse: new Map() } } : {});
+    return [theIds(Sheet.layoutBox(st, box('the dog', seed), lk)), theIds(Sheet.layoutBox(st, box('so the fox', seed + 50), lk))];
+  };
+  let sameAlone = 0;
+  for (let seed = 1; seed <= 8; seed++) {
+    const [a, b] = pair(true, seed);
+    assert.notEqual(a, b, `seed ${seed}: the second answer pastes another recording of "the"`);
+    assert.deepEqual(pair(true, seed), [a, b], 'the same page twice is the same');
+    const [c, d] = pair(false, seed);
+    if (c === d) sameAlone++;
+  }
+  assert.ok(sameAlone > 0, 'without memory some pages paste the same "the" twice (what this fixes)');
+});
