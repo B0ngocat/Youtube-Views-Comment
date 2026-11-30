@@ -67,6 +67,13 @@ Fitting an answer to its box (fill_pdf): too long for the box means, in this ord
   shorten the text; do not hand in a page where answers are at visibly different sizes. Wrapped lines do not follow the printed
   ruled lines under the box, so look at the page.
 
+Big pages and picture pages: letter_height_pt defaults to 9.5, which is right on letter or A4 paper. On a slide-sized page
+  (a Canva or Google Slides export can be 1920 or 2560 pt wide) that looks tiny next to the print: set letter_height_pt to
+  about 60% of the printed x-height (around 14 to 16 pt on a 2560 pt page). fill_pdf says so when you forget. If inspect_pdf
+  says NO TEXT on a page, the page is a picture: nothing tells you where the questions and the answer fields are, and the box
+  cannot be stopped from growing over printed text. Render the page, look at it, put each answer INSIDE its answer field below
+  its question, and look at the filled page before you hand it over.
+
 Spanish: send the text with its real characters, for example  "text": "¿Cómo estás? ¡Qué día! Mañana vamos al pingüino."
   The accents (á é í ó ú ü), ñ, the capitals (Á É Í Ó Ú Ñ) and the upside-down ¿ ¡ all work. They are drawn in the
   person's own style if they wrote them, and otherwise as their plain letter with an accent drawn over it. Do not strip

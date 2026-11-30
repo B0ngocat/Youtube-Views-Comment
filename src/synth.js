@@ -601,6 +601,13 @@
     }
   }
 
+  /** The widest gap between two neighbouring letters of a word (spans: [lo, hi] of each letter along the word). */
+  function innerGap(spans) {
+    let g = 0;
+    for (let i = 1; i < spans.length; i++) g = Math.max(g, spans[i][0] - spans[i - 1][1]);
+    return g;
+  }
+
   function bounds(strokes) {
     let minX = Infinity;
     let maxX = -Infinity;
@@ -713,7 +720,7 @@
    */
   function layout(style, text, opts) {
     const o = Object.assign(
-      { xh: 34, width: 900, lineHeight: 3.1, wordSpacing: 1, messiness: 0.3, variation: 0.4, slantDelta: 0, seed: 1, wordReuse: 0.25, neatness: 0.5, bounce: 1.5 },
+      { xh: 34, width: 900, lineHeight: 3.1, wordSpacing: 1, messiness: 0.3, variation: 0.4, slantDelta: 0, seed: 1, wordReuse: 0.25, neatness: 0.5, bounce: 1.5, sizeDrift: 1 },
       opts || {}
     );
     if (o.bounce === undefined) o.bounce = 1.5; // a caller that passes the key with nothing in it gets the default
@@ -740,6 +747,10 @@
     let slope = pickSlope();
     let wordOff = 0;
     let liftState = 0; // opts.bounce: how far this word sits above or below the line, in x-heights
+    // the gap left after the last word, the widest gap between letters inside it, and how far its ink reaches past its last letter
+    let lastGap = null;
+    let prevInner = 0;
+    let prevTail = 0;
     // its own random stream: how much bounce there is never changes which letters are chosen or how they are spaced
     const brng = o.bounce > 0 ? G.mulberry32((o.seed * 2654435761 + 12345) >>> 0) : null;
     const wavePhase = brng ? brng() * 6.283 : 0;
@@ -754,6 +765,9 @@
       slope = pickSlope();
       wordOff = 0;
       liftState = 0;
+      lastGap = null;
+      prevInner = 0;
+      prevTail = 0;
       sizeState = 0;
       baselines.push(firstBase + line * lineH);
     };
@@ -775,7 +789,7 @@
         let sc = 1;
         let tanW = tanS;
         if (R) {
-          sizeState = ar(sizeState, R.sizeRho, R.sizeSd * k);
+          sizeState = ar(sizeState, R.sizeRho, R.sizeSd * k * o.sizeDrift); // sizeDrift: less of it inside a small answer box
           sc = Math.exp(sizeState);
           tanW = Math.tan(style.slant + (o.slantDelta * Math.PI) / 180 + R.slantSd * k * G.gaussian(rng));
         }
@@ -786,6 +800,17 @@
         }));
         const b = bounds(pxStrokes);
         const wpx = b.maxX - b.minX;
+        // A gap between words has to read as one: clearly wider than the widest gap between two letters inside either word, or
+        // "is wrong" reads as one word and "pass ion" as two.
+        // (measured between the letters themselves at mid height, as the eye does, not between the slanted ink's outer edges)
+        const inner = innerGap(w.spans) * xh * sc;
+        const leadIn = (w.spans[0][0] + 0.5 * tanW) * xh * sc - b.minX;
+        const tailOut = b.maxX - (w.spans[w.spans.length - 1][1] + 0.5 * tanW) * xh * sc;
+        if (x > margin && lastGap !== null) {
+          const need = 1.6 * Math.max(prevInner, inner);
+          const seen = lastGap + prevTail + leadIn;
+          if (seen < need) x += need - seen;
+        }
         if (x > margin && x + wpx > o.width - margin) newLine();
         if (R) wordOff = ar(wordOff / xh, R.baseRho, R.baseSd * k) * xh;
         else wordOff = wordOff * 0.7 + (rng() * 2 - 1) * 0.035 * xh * o.messiness;
@@ -818,8 +843,12 @@
         });
         // a gap is never tiny (it would read as one word), and a little wider after . , ! ? ; :
         const floor = /[.,!?;:]$/.test(word) ? 0.4 : 0.28;
-        const gap = R ? Math.max(floor, R.gapMean + R.gapSd * k * G.gaussian(rng)) * xh * o.wordSpacing : spaceW * (0.85 + 0.3 * rng());
+        // and never wider than the writer's usual gap and one spread more (an unlucky draw left holes in a line)
+        const gap = R ? Math.min(R.gapMean + R.gapSd * Math.max(1, k), Math.max(floor, R.gapMean + R.gapSd * k * G.gaussian(rng))) * xh * o.wordSpacing : spaceW * (0.85 + 0.3 * rng());
         x += wpx + gap;
+        lastGap = gap;
+        prevInner = inner;
+        prevTail = tailOut;
       }
     });
 

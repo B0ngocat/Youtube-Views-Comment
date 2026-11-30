@@ -169,3 +169,35 @@ test('without line data the output is unchanged by the new code path', () => {
   const lay = Y.layout(st, 'the quick brown fox', { xh: 34, width: 900, seed: 2 });
   assert.ok(lay.strokes.length > 0);
 });
+
+// ---- what made a filled worksheet look odd: sizes jumping inside one answer, and word gaps that did not read as word gaps -----
+
+test('sizeDrift scales how much the size changes from word to word; 0 keeps every word the size of the line', () => {
+  const st = styleWithLines({ baseSd: 0.02, sizeSd: 0.15, gap: 1.0, gapSd: 0.2 }, 10);
+  const text = 'o o o o o o o o o o o o o o o o o o o o';
+  const spread = (sizeDrift) => {
+    const lay = Y.layout(st, text, { xh: 34, width: 6000, seed: 5, variation: 0, bounce: 0, sizeDrift });
+    const h = lay.strokes.map((s) => Math.max(...s.pts.map((p) => p.y)) - Math.min(...s.pts.map((p) => p.y)));
+    const m = h.reduce((a, b) => a + b, 0) / h.length;
+    return Math.sqrt(h.reduce((a, b) => a + (b - m) ** 2, 0) / h.length) / m;
+  };
+  assert.ok(spread(0) < 0.02, 'none: ' + spread(0).toFixed(3));
+  assert.ok(spread(0.35) < spread(1) * 0.6, `damped ${spread(0.35).toFixed(3)} against ${spread(1).toFixed(3)}`);
+});
+
+test('a gap between words is always clearly wider than the widest gap between letters inside the words next to it, and never a hole', () => {
+  const st = styleWithLines({ baseSd: 0.1, sizeSd: 0.1, gap: 1.1, gapSd: 0.22 }, 10);
+  st.clearance = { median: 0.9, sd: 0 }; // a writer who spaces letters out: gaps inside words nearly as wide as between them
+  const R = st.rhythm;
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const lay = Y.layout(st, 'the quick brown fox jumps over the lazy dog pack my box with five dozen liquor jugs', { xh: 34, width: 9000, seed, bounce: 0, wordReuse: 0 });
+    const ws = lay.words.filter(Boolean);
+    const inner = (w) => Math.max(0, ...w.spans.slice(1).map((sp, i) => sp[0] - w.spans[i][1]));
+    for (let i = 1; i < ws.length; i++) {
+      const gap = ws[i].spans[0][0] - ws[i - 1].spans[ws[i - 1].spans.length - 1][1];
+      const need = 1.6 * Math.max(inner(ws[i]), inner(ws[i - 1]));
+      assert.ok(gap >= need - 3, `seed ${seed}, "${ws[i - 1].text} ${ws[i].text}": gap ${gap.toFixed(1)} px, inner gaps need ${need.toFixed(1)}`);
+      assert.ok(gap <= (R.gapMean + R.gapSd) * 34 + need + 30, `seed ${seed}, "${ws[i - 1].text} ${ws[i].text}": a hole of ${(gap / 34).toFixed(2)} x-heights`);
+    }
+  }
+});

@@ -291,15 +291,52 @@ test('an em dash is refused in write_text and in a fill, with the answer named',
 });
 
 test('stagger starts an answer a little in from the left, and the right edge stays', async () => {
-  const plain = (b) => b.toString('latin1').replace(/\/(ModDate|CreationDate)\s*\([^)]*\)/g, '').replace(/\/ID\s*\[[^\]]*\]/g, '');
+  // where the ink of the answer is put on the page: the translation of the drawing in the page's content (a PDF carries the time
+  // it was made in a compressed stream, so whole files cannot be compared)
+  const zlib = require('zlib');
+  const inkX = async (file) => {
+    const doc = await PDFLib.PDFDocument.load(fs.readFileSync(file));
+    const page = doc.getPage(0);
+    const c = page.node.Contents();
+    const refs = c instanceof PDFLib.PDFArray ? c.asArray() : [c];
+    let ops = '';
+    for (const r of refs) {
+      const st = doc.context.lookup(r);
+      const raw = Buffer.from(st.contents);
+      try {
+        ops += zlib.inflateSync(raw).toString('latin1');
+      } catch {
+        ops += raw.toString('latin1');
+      }
+    }
+    const cms = [...ops.matchAll(/(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) cm/g)];
+    assert.ok(cms.length, 'the ink is drawn with its own transform');
+    return Math.max(...cms.map((m) => Number(m[5]))); // the translate that puts the drawing at the answer (others are flips at 0)
+  };
   const one = async (n, extra) => {
     const dest = path.join(tmp, 'stagger-' + n + '.pdf');
     const r = await call('fill_pdf', { pdf: await sheet(), out: dest, answers: [Object.assign({ page: 1, x: 72, y: 100, width: 300, height: 30, text: 'the quick fox', seed: 3 }, extra)] });
     assert.ok(!r.result.isError, textOf(r));
-    return plain(fs.readFileSync(dest));
+    return inkX(dest);
   };
   const a = await one(1, {});
-  assert.equal(await one(2, {}), a, 'the same call is the same PDF');
-  assert.notEqual(await one(3, { stagger: true }), a, 'the staggered answer is placed differently');
-  assert.equal(await one(4, { stagger: true }), await one(3, { stagger: true }), 'and the same way every time');
+  assert.equal(await one(2, {}), a, 'the same call puts the ink in the same place');
+  const b = await one(3, { stagger: true });
+  assert.ok(b > a + 0.5, `the staggered answer starts further right (${a.toFixed(1)} -> ${b.toFixed(1)})`);
+  assert.equal(await one(4, { stagger: true }), b, 'and in the same place every time');
+});
+
+test('a page that is a picture and much bigger than paper: inspect_pdf and fill_pdf say so, with a letter height to use', async () => {
+  const doc = await PDFLib.PDFDocument.create();
+  doc.addPage([2560, 1440]);
+  const big = path.join(tmp, 'slide.pdf');
+  fs.writeFileSync(big, await doc.save());
+  const ins = await call('inspect_pdf', { pdf: big });
+  assert.match(textOf(ins), /NO TEXT on this page: it is a picture/);
+  const r = await call('fill_pdf', { pdf: big, out: path.join(tmp, 'slide-out.pdf'), answers: [{ page: 1, x: 100, y: 100, width: 600, text: 'the quick fox' }] });
+  assert.ok(!r.result.isError, textOf(r));
+  assert.match(textOf(r), /Page 1 is 2560 pt wide, 4\.2 times a letter page: .*\(around 16 pt/);
+  assert.match(textOf(r), /Page 1 has no text layer/);
+  const sized = await call('fill_pdf', { pdf: big, out: path.join(tmp, 'slide-out2.pdf'), answers: [{ page: 1, x: 100, y: 100, width: 600, text: 'the quick fox', letter_height_pt: 16 }] });
+  assert.doesNotMatch(textOf(sized), /times a letter page/, 'no size note once a size is given');
 });

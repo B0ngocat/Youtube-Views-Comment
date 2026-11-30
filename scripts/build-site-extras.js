@@ -97,6 +97,11 @@ nearest printed text; grow: false forbids it), and only then shrink, never below
 for. The report says per answer: fits as it is / WRAPPED / box GROWN / SHRUNK / DOES NOT FIT. Read it, and fix the box or the text
 instead of handing in answers at visibly different sizes.
 
+Big pages and picture pages: letter_height_pt defaults to 9.5 (right for letter/A4). On a slide-sized page (1920 or 2560 pt wide,
+a Canva export) set it to about 60% of the printed x-height, around 14 to 16 pt on a 2560 pt page; fill_pdf warns when you do not.
+inspect_pdf saying NO TEXT means the page is a picture: render it, look at it, put each answer inside its answer field under its
+question, and check the filled page by eye (the box cannot be stopped from growing over printed text there).
+
 Spanish: send the text with its real characters ("¿Cómo estás? Mañana, pingüino, Ángel"). á é í ó ú ü ñ, the capitals
 and ¿ ¡ all work: drawn in the person's own accents if they wrote them, otherwise as their plain letter with an accent
 over it. Do not remove the accents. Check each accent is over the right letter.

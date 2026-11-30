@@ -442,6 +442,7 @@ function createTools(config) {
         const lines = [];
         for (const p of pages) {
           lines.push(`Page ${p.page}: ${p.width} x ${p.height} pt${p.rotated ? ' (rotated: fill_pdf cannot write on it)' : ''}`);
+          if (!p.text.length) lines.push('  NO TEXT on this page: it is a picture (a scan, or exported from a design app), so nothing here says where the questions and answer boxes are. Render the page and look at it to place answers, and fill_pdf cannot stop a box from growing into printed text on it.');
           for (const t of p.text) lines.push(`  text  x=${t.x} y=${t.y} w=${t.w} h=${t.h}  "${t.text}"`);
           for (const r of p.rules) lines.push(`  line  x=${r.x} y=${r.y} w=${r.w}`);
         }
@@ -578,7 +579,17 @@ function createTools(config) {
           fs.writeFileSync(noteDest, Notability.noteFromBoxes(bytes, sizes, items, { name: path.basename(noteDest, '.note').slice(0, 30), ink: inkOf(a), pen: clampNum(a.pen_width, 0.2, 10, 1.05) }));
           noteLine = `\nNotability note: ${noteDest}`;
         }
-        const reply = [text(`Saved ${dest}${noteLine}\n` + report.join('\n'))];
+        // pages the person should know about: much bigger than a sheet of paper (the default letter height looks small there), and pictures with no text
+        const pageNotes = [];
+        const used = [...new Set(items.map((it) => it.box.page))];
+        for (const pg of used) {
+          const w = sizes[pg].w;
+          if (w > 1.5 * 612 && a.answers.some((x) => Math.round(Number(x.page)) - 1 === pg && !x.letter_height_pt)) {
+            pageNotes.push(`Page ${pg + 1} is ${Math.round(w)} pt wide, ${(w / 612).toFixed(1)} times a letter page: answers without letter_height_pt are written at ${Sheet.DEFAULT_XH_PT} pt and will look small next to its print. Measure the printed text and set letter_height_pt to about 60% of its x-height (around ${Math.round(Sheet.DEFAULT_XH_PT * 0.4 * (w / 612))} pt for a page this size).`);
+          }
+          if (printed && printed[pg] && !printed[pg].text.length) pageNotes.push(`Page ${pg + 1} has no text layer (it is a picture): the boxes could not be checked against the printed questions, so look at the page to make sure no answer sits on top of one.`);
+        }
+        const reply = [text(`Saved ${dest}${noteLine}\n` + report.join('\n') + (pageNotes.length ? '\n' + pageNotes.join('\n') : ''))];
         for (const job of previewJobs.slice(0, 20)) {
           const pv = previewOf(job.placed, inkOf(a));
           if (!pv) continue;

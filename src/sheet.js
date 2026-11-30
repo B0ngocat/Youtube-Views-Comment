@@ -62,7 +62,8 @@
         Object.assign({}, look || {}, {
           xh: ENGINE_XH,
           width: Math.max(60, Math.round(box.w / K)),
-          lineHeight: box.kind === 'math' ? 3 : 2.5,
+          lineHeight: 3, // text at 2.5 let descenders of one line touch the tall letters of the next
+          sizeDrift: look && look.sizeDrift !== undefined ? look.sizeDrift : 0.35, // a short answer does not change size from word to word the way a page does
           seed: box.seed === undefined ? 1 : box.seed, // 0 is a seed too
           margin: 8,
         })

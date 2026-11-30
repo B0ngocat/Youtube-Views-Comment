@@ -130,3 +130,10 @@ test('in a box about one line tall the writing sits on the bottom edge, in a tal
   const baseTall = tall.y + (t.layout.baselines[0] - t.dy) * t.K;
   assert.ok(baseTall < tall.y + 3 * t.xhPt, 'baseline in the first lines: ' + baseTall);
 });
+
+test('wrapped lines in an answer box are 3 x-heights apart, so descenders do not run into the line below', () => {
+  const placed = Sheet.layoutBox(style, { page: 0, x: 0, y: 0, w: 140, h: 200, text: 'the quick brown fox jumps over the lazy dog with five dozen liquor jugs', kind: 'text', xhPt: 9.5, seed: 1 }, look);
+  const b = placed.layout.baselines;
+  assert.ok(b.length >= 3, 'it wrapped');
+  for (let i = 1; i < b.length; i++) assert.ok(Math.abs(b[i] - b[i - 1] - 3 * Sheet.ENGINE_XH) < 1e-6, 'line ' + i + ': ' + (b[i] - b[i - 1]) / Sheet.ENGINE_XH);
+});
