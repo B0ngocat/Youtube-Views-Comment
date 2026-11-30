@@ -30,9 +30,9 @@ const PLAIN = [
   ['print', 'the lazy dog, then home.', { seed: 11, xh: 20, lineHeight: 2.5, width: 300 }, '734aca4112fd16cc'],
 ];
 const MATH = [
-  ['print', 'x^2 + \\frac{a}{b} = \\sqrt{y}', { seed: 1 }, '14f8acba14d23ec7'],
-  ['cursive', '\\int_0^1 f \\\\ y = 3x + 1', { seed: 6, width: 600 }, '1b707fa83dfe56bc'],
-  ['print', '\\sum_{i=1}^{n} a_i', { seed: 2, messiness: 0.5 }, 'a7cf878f2fd19d07'],
+  ['print', 'x^2 + \\frac{a}{b} = \\sqrt{y}', { seed: 1 }, '127f18c783a070ad'],
+  ['cursive', '\\int_0^1 f \\\\ y = 3x + 1', { seed: 6, width: 600 }, '3155b21058c93c96'],
+  ['print', '\\sum_{i=1}^{n} a_i', { seed: 2, messiness: 0.5 }, 'a9a374f5f11ac7b9'],
 ];
 
 test('plain text from synth.layout is byte-identical to before', () => {

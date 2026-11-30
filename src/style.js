@@ -253,6 +253,28 @@
     return ['×'];
   }
 
+  /**
+   * Commas and full stops cut out of words are often not one: in the user's data 55 commas held floating specks (0.09 x-heights
+   * tall, 0.6 above the line: "x = -1, 1" lost its comma) and strokes longer than a letter, and full stops 1.2 tall. Only the
+   * ones with the shape of the mark stay in byChar (all of them stay in allByChar), and only when at least two are left.
+   */
+  const PUNCT_SHAPE = {
+    '.': (b) => b.maxX - b.minX <= 0.35 && b.maxY - b.minY <= 0.35 && b.maxY <= 0.55 && b.minY >= -0.35,
+    ',': (b) => b.maxY - b.minY >= 0.12 && b.maxY - b.minY <= 0.8 && b.maxX - b.minX <= 0.45 && b.maxY <= 0.6 && b.minY >= -0.75 && b.minY <= 0.15,
+  };
+  function tidyPunctuation(byChar) {
+    const dropped = {};
+    for (const ch of Object.keys(PUNCT_SHAPE)) {
+      const list = byChar.get(ch);
+      if (!list || !list.length) continue;
+      const good = list.filter((u) => u.iso || PUNCT_SHAPE[ch](u.box));
+      if (good.length < 2 || good.length === list.length) continue;
+      byChar.set(ch, good);
+      dropped[ch] = list.length - good.length;
+    }
+    return dropped;
+  }
+
   function markOddOnes(byChar) {
     for (const [ch, list] of byChar) {
       const prev = oddCache.get(ch);
@@ -849,6 +871,7 @@
     });
 
     const specks = dropSpecks(byChar);
+    const misshapen = tidyPunctuation(byChar);
     markOddOnes(byChar);
     markWrongOnes(byChar);
     markFarOnes(byChar);
@@ -920,6 +943,7 @@
       dotClearance,
       mathGaps, // how far apart this writer puts =, + and brackets from their neighbours (math.js spaces equations with it)
       specks, // characters the writer wrote too small to read (left out of the pools)
+      misshapen, // {",": n, ".": n}: commas and full stops cut out of words that did not have the shape of one (left out of the pools)
       rhythm: computeRhythm(words, aligned),
       slant: slants.length ? A.median(slants) : 0,
       liftGap,
@@ -1025,7 +1049,7 @@
     return o.words;
   }
 
-  const api = { ACCENTS, sizeNormalize, digitNormalize, lowerHighMarks, buildStyle, computeRhythm, missingChars, coverage, normalizeChar, fallbackFor, toJSON, fromJSON, computeStats, lookDistance, hasBowl, trimRunIn };
+  const api = { ACCENTS, sizeNormalize, digitNormalize, lowerHighMarks, tidyPunctuation, buildStyle, computeRhythm, missingChars, coverage, normalizeChar, fallbackFor, toJSON, fromJSON, computeStats, lookDistance, hasBowl, trimRunIn };
   root.HW = root.HW || {};
   root.HW.style = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

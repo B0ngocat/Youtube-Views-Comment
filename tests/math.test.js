@@ -101,7 +101,7 @@ test('\\text{} writes its words as plain text, not the word "text"', () => {
 
 test('a backslash and a space is a space that stays, and so are \\, \; \\quad', () => {
   const w = (t) => inkBox(lay(t).strokes).w;
-  const tight = w('so x');
+  const tight = w('so{x}');
   assert.ok(w(String.raw`so\ x`) > tight + 0.3 * 34, 'wider than a plain space, which TeX ignores: ' + w(String.raw`so\ x`) + ' vs ' + tight);
   assert.ok(w(String.raw`so\quad x`) > w(String.raw`so\ x`) + 0.3 * 34);
   assert.ok(w(String.raw`so\, x`) > tight);
@@ -138,4 +138,67 @@ test('math mode writes a word the writer recorded (dy, dx, 12) from their own st
     assert.equal(at(t, undefined), at(t, 0), t + ': without the setting nothing changes');
   }
   assert.equal(at('xz', 1), at('xz', 0), 'a word the writer did not record is built as before');
+});
+
+// ---- the AI's homework next to the user's own (Nov 30) ---------------------------------------------------------------
+
+test('a typed space between words is kept (TeX drops it, a hand does not); round = and + the spacing is the usual one', () => {
+  const w = (t) => inkBox(lay(t).strokes).w;
+  assert.ok(w('discont at x') > w('discontatx') + 1.2 * 34, 'two word gaps: ' + w('discont at x') + ' vs ' + w('discontatx'));
+  assert.equal(w('x = 2'), w('x=2'), 'spaces round = change nothing');
+  assert.equal(w('2x + 1'), w('2x+1'), 'spaces round + change nothing');
+  assert.equal(w('(x - 1)'), w('(x-1)'));
+  assert.ok(w('f(y) = 0, f(x) = 2') > w('f(y)=0,f(x)=2') + 0.25 * 34, 'a space after a comma is kept, so the comma does not read as part of the 0');
+  assert.ok(w('\\text{disc ont at} x') > w('\\text{discontat} x') + 1.2 * 34, 'words inside \\text get word gaps');
+});
+
+test('a/b typed on one line is stacked the way the writer does it: dy/dx, x/2, (x+1)/(x-1), but not in an exponent', () => {
+  const kinds = (t) => M.parse(t)[0].map((n) => n.t);
+  assert.deepEqual(kinds('x/2 = 1/x'), ['frac', 'sym', 'frac']);
+  const d = M.parse('dy/dx')[0][0];
+  assert.equal(d.t, 'frac');
+  assert.deepEqual([d.a[0].s, d.b[0].s], ['dy', 'dx']);
+  const q = M.parse('(x+1)/(x-1)')[0];
+  assert.equal(q.length, 1);
+  assert.deepEqual(q[0].a.map((n) => n.t), ['run', 'sym', 'run'], 'the brackets round a whole side are dropped');
+  assert.deepEqual(M.parse('f(x)/2')[0][0].a.map((n) => n.s || n.c), ['f', '(', 'x', ')'], 'f(x) keeps its brackets');
+  assert.deepEqual(kinds('-4/e^2'), ['sym', 'frac']);
+  assert.deepEqual(kinds('1/2(x+1)'), ['frac', 'sym', 'run', 'sym', 'run', 'sym'], '1/2(x+1) is a half of (x+1)');
+  assert.deepEqual(kinds('1/(2\\sqrt{x-3})'), ['frac']);
+  assert.equal(M.parse('x^{-1/3}')[0][0].sup.some((n) => n.t === 'sym' && n.c === '/'), true, 'an exponent keeps its slash');
+  assert.deepEqual(kinds('a\\slash b'), ['run', 'sym', 'run'], '\\slash is a slash that stays');
+  assert.ok(inkBox(lay('x/n', { slash: 'inline' }).strokes).w > inkBox(lay('x/n').strokes).w + 0.8 * 34, 'slash: inline keeps it on the line (x, slash and n side by side)');
+});
+
+test('an exponent sits above the letter, not against its shoulder', () => {
+  const base = M.inline(style, 'x', { seed: 3 });
+  const both = M.inline(style, 'x^n', { seed: 3 });
+  const sup = both.strokes.filter((st) => Math.min(...st.pts.map((p) => p.x)) > base.w);
+  assert.ok(sup.length, 'the n is drawn to the right of the x');
+  const foot = Math.min(...sup.flatMap((st) => st.pts.map((p) => p.y)));
+  assert.ok(foot > 0.75, 'the foot of the n is at ' + foot.toFixed(2) + ' x-heights (was about 0.6, against the top of the x)');
+  const left = Math.min(...sup.flatMap((st) => st.pts.map((p) => p.x)));
+  assert.ok(left > base.w + 0.08, 'and clear of it to the right');
+});
+
+test('a bracket the writer drew tall on the pad is brought to about 1.3 digits, and still grows round something tall', () => {
+  const words = WORDS.concat(['(', ')', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '12', '345', '(x)']);
+  // brackets written 1.6 times as tall as the fake writer's usual ones (round the middle of the x-height), as the user's were
+  const taller = (r) => Object.assign({}, r, { strokes: r.strokes.map((st) => st.map(([x, y, t, pr]) => [x, r.baseline - r.xh / 2 + (y - (r.baseline - r.xh / 2)) * 1.6, t, pr])) });
+  const st = S.buildStyle(words.map((w, i) => (/^[()]$/.test(w) ? taller : (r) => r)(writeWord(w, { style: 'print', seed: 300 + i }))));
+  assert.ok(st.byChar.has('('), 'the writer has brackets');
+  const digits = M.inline(st, '7', { seed: 1 });
+  const paren = M.inline(st, '(x)', { seed: 1 });
+  assert.ok(paren.up + paren.down < 1.45 * (digits.up + digits.down) + 0.05, `brackets ${(paren.up + paren.down).toFixed(2)} high against a digit of ${(digits.up + digits.down).toFixed(2)}`);
+  const tall = M.inline(st, '(\\frac{1}{x})', { seed: 1 });
+  assert.ok(tall.up + tall.down > paren.up + paren.down + 0.8, 'round a fraction they still stretch');
+});
+
+test('a comma keeps clear of the digit or letter before it, and a space after it is kept', () => {
+  const x = M.inline(style, 'x', { seed: 4 });
+  const xc = M.inline(style, 'x,', { seed: 4 });
+  const comma = xc.strokes.slice(x.strokes.length);
+  assert.ok(comma.length, 'the comma is drawn');
+  const left = Math.min(...comma.flatMap((st) => st.pts.map((p) => p.x)));
+  assert.ok(left > x.w + 0.09, `the comma starts ${(left - x.w).toFixed(2)} x-heights after the x`);
 });

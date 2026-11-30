@@ -215,3 +215,21 @@ test('a gap between words is always clearly wider than the widest gap between le
     }
   }
 });
+
+test('an = or + typed with spaces round it gets about half a word gap each side, not a whole one', () => {
+  const st = styleWithLines({ baseSd: 0.1, sizeSd: 0.1, gap: 1.1, gapSd: 0.22 }, 10);
+  st.rhythm = Object.assign({}, st.rhythm, { gapMean: 1.75, gapSd: 0.3 });
+  st.byChar.set('=', st.byChar.get('z')); // a stand-in for the writer's own = (any example will do for spacing)
+  const near = [];
+  const far = [];
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const lay = Y.layout(st, 'the box = the fox and the dog', { xh: 34, width: 9000, seed, bounce: 0, wordReuse: 0 });
+    const ws = lay.words.filter(Boolean);
+    const gap = (i) => ws[i].spans[0][0] - ws[i - 1].spans[ws[i - 1].spans.length - 1][1];
+    near.push(gap(2), gap(3));
+    far.push(gap(1), gap(5), gap(6));
+  }
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  assert.ok(mean(near) < 0.65 * mean(far), `round =: ${(mean(near) / 34).toFixed(2)}, between words: ${(mean(far) / 34).toFixed(2)} x-heights`);
+  assert.ok(Math.min(...near) > 0.4 * 34, 'but never touching: ' + (Math.min(...near) / 34).toFixed(2));
+});

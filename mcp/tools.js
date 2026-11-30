@@ -404,6 +404,37 @@ function createTools(config) {
     return [bits.join('; '), ...extra.map((x) => '    ' + x)].join('\n');
   }
 
+  // ---- sign charts (a fill_pdf mark of type sign_chart) -------------------------------------------
+  /**
+   * Turns each sign_chart mark into the marks it is drawn with (two arrows and a tick per point) and the answers written on it (the
+   * numbers under the ticks, the signs over the pieces, the label), in place, before anything is checked or drawn, so the writing
+   * goes through the same character check and the same pen as every other answer. Returns one report line per chart.
+   */
+  function expandSignCharts(a, sizes) {
+    if (!Array.isArray(a.marks) || !a.marks.some((m) => m && m.type === 'sign_chart')) return [];
+    const marks = [];
+    const lines = [];
+    a.marks.forEach((mk, i) => {
+      if (!mk || mk.type !== 'sign_chart') return marks.push(mk);
+      const where = `mark ${i + 1} (sign_chart)`;
+      const page = Math.round(Number(mk.page)) - 1;
+      if (!(page >= 0 && page < sizes.length)) throw new Error(`${where}: page ${mk.page} does not exist (the PDF has ${sizes.length}).`);
+      const xh = mk.letter_height_pt ? clampNum(mk.letter_height_pt, 4, 40, XH0) : XH0;
+      let chart;
+      try {
+        chart = Marks.signChart(mk, xh);
+      } catch (e) {
+        throw new Error(`${where}: ${e.message}.`);
+      }
+      const seed = mk.seed === undefined ? placeSeed(page, Number(mk.x), Number(mk.y), String(mk.points)) : seedOf(mk.seed, where).seed;
+      chart.marks.forEach((m, k) => marks.push(Object.assign({ page: mk.page, letter_height_pt: xh, seed: seed + k }, m)));
+      chart.writing.forEach((t, k) => a.answers.push({ page: mk.page, x: Math.max(0, t.x), line_y: t.line_y, width: t.width, text: t.text, kind: 'math', letter_height_pt: xh, seed: seed + 31 + k, grow: false }));
+      lines.push(`${where}: on page ${page + 1} at y = ${Math.round(Number(mk.y))}, ${chart.marks.length} pen lines and ${chart.writing.length} pieces of writing (listed with the answers at the end).`);
+    });
+    a.marks = marks;
+    return lines;
+  }
+
   // ---- pen marks (fill_pdf `marks`) ---------------------------------------------------------------
   const MARK_WORD = { circle: 'round', box: 'round', underline: 'under', strike: 'through', tick: 'on', cross: 'on' };
   const r1m = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -704,7 +735,10 @@ function createTools(config) {
               required: ['page', 'type'],
               properties: {
                 page: { type: 'integer', description: 'From 1.' },
-                type: { type: 'string', enum: Marks.TYPES, description: 'circle: a loop round the target. tick: a check mark inside it. cross: an X inside it. underline: a line under it. strike: a line through it. box: a rectangle round it. arrow, line: from x1,y1 to x2,y2.' },
+                type: { type: 'string', enum: Marks.TYPES.concat(['sign_chart']), description: 'circle: a loop round the target. tick: a check mark inside it. cross: an X inside it. underline: a line under it. strike: a line through it. box: a rectangle round it. arrow, line: from x1,y1 to x2,y2. sign_chart: a number line for a derivative test, drawn the way the person does on every such problem (arrow heads at both ends, a tick per critical number with the number under it, + or - over each piece): give x, y (the line), width, points and signs.' },
+                points: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the critical numbers in order, as math ("-1", "0", "\\frac{\\pi}{6}"). Evenly spaced along the line.' },
+                signs: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the sign of the derivative on each piece, one more than points ("+", "-", "+"). Leave a piece empty with "".' },
+                label: { type: 'string', description: "sign_chart: optional name at the left end, as math (f' or f'')." },
                 text: { type: 'string', description: 'Aim at this printed text (found on that page; exact first, then ignoring case and extra spaces), instead of a rectangle. For example "B)".' },
                 nth: { type: 'integer', description: 'With text: which match on the page, from 1 (reading order). Default 1; the report says when there were more matches.' },
                 x: { type: 'number' },
@@ -765,9 +799,10 @@ function createTools(config) {
           const v = p.getCropBox ? p.getCropBox() : p.getMediaBox();
           return { w: v.width, h: v.height };
         });
+        const charts = expandSignCharts(a, sizes);
         const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a) });
         const items = [];
-        const report = [];
+        const report = [...charts];
         const problems = [];
         const texProblems = [];
         const previewJobs = [];

@@ -239,7 +239,42 @@
     return { box: { page: opts.page, x: ox, y: oy, w, h, text: '', kind: 'mark' }, placed: { layout, K, dx: 0, dy: 0, xhPt: xh } };
   }
 
-  const api = { TYPES, DEFAULT_XH, draw, toPlaced, bounds, defaultSquare };
+  /**
+   * A sign chart (a number line for the first or second derivative test), the way the user draws one on every such problem: a line
+   * with an arrow head at each end, a tick at each critical number with the number written under it, the sign of the derivative
+   * written over each piece, and optionally a name at the left (f'). The numbers are evenly spaced: it is a chart, not a scale.
+   * spec: {x, y (the line), width, points: ["-1", "1"], signs: ["+", "-", "+"] (one more than points, or none), label: "f'"}.
+   * Returns {marks: [arrow, arrow, line...] in the same shape draw() takes, writing: [{text, x, line_y, width}]} in points, the
+   * writing to be done in the person's hand (an answer each, kind math) at letter height xh.
+   */
+  function signChart(spec, xh) {
+    const h = xh > 0 ? xh : DEFAULT_XH;
+    const x = Number(spec.x);
+    const y = Number(spec.y);
+    const w = Number(spec.width);
+    if (![x, y, w].every(Number.isFinite) || !(w > 4 * h)) throw new Error(`a sign chart needs x, y (the line) and a width of at least ${Math.ceil(4 * h)} pt`);
+    const points = (spec.points || []).map((p) => String(p).trim());
+    if (!points.length || points.length > 8 || points.some((p) => !p)) throw new Error('a sign chart needs points: 1 to 8 critical numbers, as text ("-1", "\\frac{\\pi}{2}")');
+    const signs = (spec.signs || []).map((p) => String(p).trim());
+    if (signs.length && signs.length !== points.length + 1) throw new Error(`a sign chart with ${points.length} points has ${points.length + 1} signs (one for each piece of the line), or none; got ${signs.length}`);
+    const est = (t) => Math.max(1, t.replace(/\\[a-z]+|[{}^_ ]/g, (m) => (m.length > 1 ? 'x' : '')).length) * 0.75 * h; // about how wide it is written
+    const xs = points.map((_, k) => x + (w * (k + 1)) / (points.length + 1));
+    const mid = x + w / 2;
+    const marks = [
+      { type: 'arrow', x1: mid, y1: y, x2: x, y2: y },
+      { type: 'arrow', x1: mid, y1: y, x2: x + w, y2: y },
+      ...xs.map((px) => ({ type: 'line', x1: px, y1: y - 0.6 * h, x2: px + 0.05 * h, y2: y + 0.6 * h })),
+    ];
+    const writing = points.map((t, k) => ({ text: t, x: xs[k] - est(t) / 2, line_y: y + 3.6 * h, width: est(t) + 3 * h }));
+    const edges = [x + 1.2 * h, ...xs, x + w - 1.2 * h];
+    signs.forEach((t, k) => {
+      if (t) writing.push({ text: t, x: (edges[k] + edges[k + 1]) / 2 - est(t) / 2, line_y: y - 0.9 * h, width: est(t) + 2 * h });
+    });
+    if (spec.label) writing.push({ text: String(spec.label), x: x - est(String(spec.label)) - 0.8 * h, line_y: y + 0.45 * h, width: est(String(spec.label)) + 0.8 * h });
+    return { marks, writing };
+  }
+
+  const api = { TYPES, DEFAULT_XH, draw, toPlaced, bounds, defaultSquare, signChart };
   root.HW = root.HW || {};
   root.HW.marks = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

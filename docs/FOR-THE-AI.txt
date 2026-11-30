@@ -184,6 +184,24 @@ Looking like THEIR page, not a generated one. Before you fill a worksheet, ask f
      they write, so ask them to do those two rounds.
   5. Words in math mode. "zeros - 0" written as math floats the minus up next to the letters. Use kind "mixed" for a sentence with math
      in it ("zeros at $x = 0$ and $x = \pm\frac{3\sqrt{10}}{10}$").
+  6. (The owner's own pages next to an AI's, Nov 30.) The owner writes x about 6 pt and digits about 9 pt on letter paper, smaller
+     than the default: start the server with --letter-pt 7.5, or give letter_height_pt 7.5 on letter-size pages (scale it with the
+     page on bigger ones). What else gave the AI's pages away, and what to do instead:
+     - Fractions typed with a slash. They stack every fraction by hand (1/2, -4/3, dy/dx). In kind "math" a/b is now stacked for
+       you (x/2, 1/x, dy/dx, (x+1)/(x-1), 5\pi/6); exponents keep their slash (x^{-1/3}); \slash is a slash that stays.
+     - "squared", "x" for times, "<=" in plain text. Write 32^2, 0.85 \cdot 20 or 32 \times 0.85, \le inside $...$ (kind mixed).
+     - Answer-key labels: "Der:", "CP:", "EP:", "Rolle's applies", "poly cont and diff". They write the derivative itself
+       (f'(x) = 3x^2 - 3), factor it, set it to 0, solve, draw a sign chart, and end with a short conclusion in their words
+       ("Inc (-\infty, -1] \cup [1, \infty)", "Dec [-1, 1]", "max at x = -1"). Never two statements on one line joined by a comma
+       ("f(3) = 0, f(7) = 2" is two rows).
+     - No sign chart. On every increasing/decreasing, extrema or concavity problem they draw a number line with + and - over the
+       pieces and the critical numbers under it. Use the sign_chart mark (see Marks) to the right of the working.
+     - Everything in one block under the question, rows touching. Use the room in the box: working on the left, the chart and the
+       conclusion to the right, a clear gap between rows (rows now get at least one x-height between them).
+     - Words with math in them written as kind "math": the words ran together ("discontatx=-2"). Spaces typed in math are now kept,
+       but use kind "mixed" for sentences ("discontinuous at $x = -2$") and kind "math" only for lines of working.
+     - On the plain-text pages: an answer like "x = -3" alone in the middle of the space next to a graph. They write small, close to
+       the question, and circle the final answer when the sheet asks for one (circle mark).
   Then look at your page and theirs side by side again before handing it over.
 
 Marks (fill_pdf "marks"): what a person does with a pen besides writing words. Drawn wobbly, in the same pen and ink as the writing,
@@ -192,6 +210,10 @@ Marks (fill_pdf "marks"): what a person does with a pen besides writing words. D
     circle     a loop round the target (a little bigger, a little tilted, not quite closed)    tick   a check mark in the target
     cross      an X in the target       underline  a line under it      strike  a line through it (crossing out)
     box        a rectangle round it     arrow, line  from x1,y1 to x2,y2 (the arrow head is at x2,y2)
+    sign_chart a number line for a derivative test, as the owner draws one: arrow heads at both ends, a tick per critical number
+               with the number written under it in their hand, + or - over each piece, an optional name at the left:
+               {"page": 1, "type": "sign_chart", "x": 300, "y": 180, "width": 150, "points": ["-1", "1"],
+                "signs": ["+", "-", "+"], "label": "f'"}   (y is the line; points are math, evenly spaced; one more sign than points)
   Aim a mark at printed text:  {"page": 1, "type": "circle", "text": "B)"}  (exact text first, then ignoring case and extra spaces;
   "nth": 2 for the second match on the page; with several matches and no nth the first is used and the report says "first of N
   matches"; if it is not printed on that page the call stops and lists the closest printed lines), or at a rectangle in points from

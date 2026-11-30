@@ -601,6 +601,9 @@
     }
   }
 
+  // a "word" that is only an operator or a relation: = + - < > and their kin, typed with spaces round them
+  const OP_WORD = /^[=<>\u2264\u2265\u2260\u2248+\-\u2212\u00d7\u00f7\u00b1\u00b7\u2192\u21d2]{1,2}$/;
+
   /** The widest gap between two neighbouring letters of a word (spans: [lo, hi] of each letter along the word). */
   function innerGap(spans) {
     let g = 0;
@@ -989,6 +992,7 @@
     let lastGap = null;
     let prevInner = 0;
     let prevTail = 0;
+    let prevOp = false;
     // its own random stream: how much bounce there is never changes which letters are chosen or how they are spaced
     const brng = o.bounce > 0 ? G.mulberry32((o.seed * 2654435761 + 12345) >>> 0) : null;
     const wavePhase = brng ? brng() * 6.283 : 0;
@@ -1009,6 +1013,7 @@
       lastGap = null;
       prevInner = 0;
       prevTail = 0;
+      prevOp = false;
       sizeState = 0;
       baselines.push(firstBase + line * lineH);
     };
@@ -1044,6 +1049,16 @@
         }));
         const b = bounds(pxStrokes);
         const wpx = b.maxX - b.minX;
+        // An = or + typed with spaces round it is not a word: a full word gap each side spread "P(X > 0)" and "x = -3" over
+        // twice the room the writer gives them (about 0.8 x-heights round =, not 1.75). Half the gap, at least 0.5 x-heights.
+        const op = OP_WORD.test(word);
+        if (lastGap !== null && x > lineStart && (op || prevOp)) {
+          const keep = Math.max(0.5 * xh * o.wordSpacing, 0.45 * lastGap);
+          if (keep < lastGap) {
+            x -= lastGap - keep;
+            lastGap = keep;
+          }
+        }
         // A gap between words has to read as one: clearly wider than the widest gap between two letters inside either word, or
         // "is wrong" reads as one word and "pass ion" as two.
         // (measured between the letters themselves at mid height, as the eye does, not between the slanted ink's outer edges)
@@ -1104,6 +1119,7 @@
         lastGap = gap;
         prevInner = inner;
         prevTail = tailOut;
+        prevOp = op;
       }
     });
 

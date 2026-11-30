@@ -88,6 +88,7 @@
             }
           }
           if (name === 'prime') out.push({ k: 'prime' });
+          else if (name === 'slash') out.push({ k: 'ch', v: '/', keep: true }); // a slash that stays a slash (a/b is stacked)
           else if (spaceOf(name) !== undefined) out.push({ k: 'gap', v: spaceOf(name) });
           else out.push({ k: 'cmd', v: name });
         } else if (spaceOf(s[i + 1]) !== undefined) {
@@ -129,8 +130,91 @@
     return out;
   }
 
+  /**
+   * a/b typed on one line, written the way the writer does it by hand: stacked (x/2, 1/x, dy/dx, -4/e^2, (x+1)/(x-1), 5π/6).
+   * Each side is what is stuck to the slash: numbers, letters, a root, a fraction, and brackets (dropped when one pair holds the
+   * whole side, kept for f(x)). Not in exponents (x^{-1/3} stays on its line, as people write it), and \slash is a slash that stays.
+   */
+  function stackSlashes(nodes) {
+    const isOrd = (n) => n && (n.t === 'run' || n.t === 'group' || n.t === 'sqrt' || n.t === 'frac' || n.t === 'over' || (n.t === 'sym' && !RELATIONS.has(n.c) && !BINARY.has(n.c) && !OPEN.has(n.c) && !CLOSE.has(n.c) && !/[,;:/!?]/.test(n.c) && n.c !== '|'));
+    const deep = (n) => {
+      if (n.t === 'group') n.a = stackSlashes(n.a);
+      else if (n.t === 'frac') {
+        n.a = stackSlashes(n.a);
+        n.b = stackSlashes(n.b);
+      } else if (n.t === 'sqrt') n.a = stackSlashes(n.a);
+      return n;
+    };
+    const out = nodes.map(deep);
+    const match = (k, dir) => {
+      // the index of the bracket that pairs with the one at k (dir -1: k is a close, look left; +1: k is an open, look right)
+      let depth = 0;
+      for (let j = k; j >= 0 && j < out.length; j += dir) {
+        const c = out[j].t === 'sym' ? out[j].c : '';
+        if ((dir < 0 ? CLOSE : OPEN).has(c)) depth++;
+        else if ((dir < 0 ? OPEN : CLOSE).has(c) && --depth === 0) return j;
+      }
+      return -1;
+    };
+    const strip = (side) => {
+      if (side.length >= 2 && side[0].t === 'sym' && OPEN.has(side[0].c) && !side[side.length - 1].sup && side[side.length - 1].t === 'sym' && CLOSE.has(side[side.length - 1].c)) {
+        let depth = 0;
+        for (let j = 0; j < side.length; j++) {
+          const c = side[j].t === 'sym' ? side[j].c : '';
+          if (OPEN.has(c)) depth++;
+          else if (CLOSE.has(c) && --depth === 0) return j === side.length - 1 ? side.slice(1, -1) : side;
+        }
+      }
+      return side;
+    };
+    for (let k = 1; k < out.length - 1; k++) {
+      const sl = out[k];
+      if (sl.t !== 'sym' || sl.c !== '/' || sl.keep || sl.sup || sl.sub) continue;
+      // the left side, leftwards from the slash
+      let lo = k;
+      for (let j = k - 1; j >= 0; ) {
+        if (j < k - 1 && out[j + 1].sp) break;
+        const n = out[j];
+        if (n.t === 'sym' && CLOSE.has(n.c)) {
+          const o = match(j, -1);
+          if (o < 0) break;
+          lo = o;
+          j = o - 1;
+        } else if (isOrd(n)) {
+          lo = j;
+          j--;
+        } else break;
+      }
+      // the right side
+      let hi = k;
+      for (let j = k + 1; j < out.length; ) {
+        if (j > k + 1 && out[j].sp) break;
+        const n = out[j];
+        if (n.t === 'sym' && OPEN.has(n.c)) {
+          // a bracket right after the slash, or after a function name: g(x). After a number it is a product: 1/2(x+1) is half of (x+1)
+          const prev = out[j - 1];
+          if (j > k + 1 && !(prev.t === 'run' && /[A-Za-z]$/.test(prev.s))) break;
+          const c = match(j, 1);
+          if (c < 0) break;
+          hi = c;
+          j = c + 1;
+        } else if (isOrd(n)) {
+          hi = j;
+          j++;
+        } else break;
+      }
+      if (lo === k || hi === k) continue;
+      const frac = { t: 'frac', a: strip(out.slice(lo, k)), b: strip(out.slice(k + 1, hi + 1)) };
+      if (out[lo].sp) frac.sp = true;
+      out.splice(lo, hi - lo + 1, frac);
+      k = lo;
+    }
+    return out;
+  }
+
   /** Tokens -> lines of nodes. A node is {t, ...} with optional .sup / .sub (each a node list). */
-  function parse(src) {
+  function parse(src, opts) {
+    const o = opts || {};
     const toks = tokenize(src);
     const unknown = new Set(); // commands that are not supported: they are reported, not written out as words
     let i = 0;
@@ -193,7 +277,7 @@
         n = { t: 'run', s: t.v };
       } else if (t.k === 'ch') {
         i++;
-        n = { t: 'sym', c: t.v };
+        n = t.keep ? { t: 'sym', c: t.v, keep: true } : { t: 'sym', c: t.v };
       } else if (t.k === 'cmd') {
         i++;
         if (FRACTIONS.has(t.v)) {
@@ -265,6 +349,7 @@
     function seq(inGroup) {
       const out = [];
       for (;;) {
+        const spaced = i < toks.length && toks[i].k === 'sp'; // a typed space: kept between words, see keptSpace
         skipSpace();
         const t = toks[i];
         if (!t || i >= end || t.k === 'nl' || (inGroup && t.k === '}')) break;
@@ -273,14 +358,17 @@
           continue;
         }
         const a = atom();
-        if (a) out.push(a);
+        if (a) {
+          if (spaced && out.length) a.sp = true;
+          out.push(a);
+        }
       }
       return out;
     }
 
     const lines = [];
     for (;;) {
-      lines.push(seq(false));
+      lines.push(o.stack === false ? seq(false) : stackSlashes(seq(false)));
       if (i < toks.length && toks[i].k === 'nl') i++;
       else break;
     }
@@ -383,7 +471,24 @@
     const digitHeights = [];
     for (const d of '0123456789') for (const u of (style.byChar.get(d) || []).slice(0, 6)) if (u.strokes.length) digitHeights.push(u.box.maxY - u.box.minY);
     digitHeights.sort((a, b) => a - b);
-    const AXIS = 0.45 * (digitHeights.length >= 3 ? digitHeights[digitHeights.length >> 1] : 1.7);
+    const DIGIT = digitHeights.length >= 3 ? digitHeights[digitHeights.length >> 1] : 1.7;
+    const AXIS = 0.45 * DIGIT;
+
+    /**
+     * A bracket written on its own (the Symbols round) is as tall as the writer made it on the pad: in the user's data 2.6 x-heights
+     * from above an f to well under the line, so f(x) and (x+4)(3x-2) wore brackets twice the height of their own on paper (about
+     * 1.3 digits). It is brought down to that, centred where digits are; anything taller inside still stretches it (fence).
+     */
+    function tameBracket(box, sc) {
+      const m = measure(box.strokes);
+      const h = m.maxY - m.minY;
+      const want = 1.3 * DIGIT * sc;
+      if (!(h > want * 1.08)) return box;
+      const k = want / h;
+      const kx = Math.sqrt(k);
+      const top = AXIS * sc + want / 2;
+      return boxOf(box.strokes.map((st) => ({ taperStart: st.taperStart, taperEnd: st.taperEnd, pts: st.pts.map((p) => ({ x: (p.x - m.minX) * kx, y: top - (m.maxY - p.y) * k, w: p.w })) })));
+    }
 
     /** The box of an operator moved up or down so its middle is on the axis. */
     function onAxis(box, sc) {
@@ -410,11 +515,18 @@
       return boxOf(box.strokes.map((s) => ({ taperStart: s.taperStart, taperEnd: s.taperEnd, pts: s.pts.map((p) => ({ x: (p.x - m.minX) * k, y: cy + (p.y - cy) * k, w: p.w })) })));
     }
 
+    /** A comma hangs from the line: its top a little over the baseline, the rest under it (one cut from a word can sit high). */
+    function hang(box, sc) {
+      const m = measure(box.strokes);
+      const shift = Math.min(0, 0.18 * sc - m.maxY);
+      return Math.abs(shift) < 0.02 * sc ? box : boxOf(clone(box.strokes, 0, shift, 1, 1));
+    }
+
     /** A box for a single symbol: the writer's own if they have written it, else a stand-in. */
     function symbol(c, sc, up, down) {
       const have = style.byChar.get(c);
       const mine = have && have.length >= (OPERATORS.has(c) ? 2 : 1) ? written(c, sc) : null;
-      if (mine) return OPERATORS.has(c) ? onAxis(mine, sc) : mine;
+      if (mine) return OPERATORS.has(c) ? onAxis(mine, sc) : OPEN.has(c) || CLOSE.has(c) ? tameBracket(mine, sc) : c === ',' || c === ';' ? hang(mine, sc) : mine;
       let stand = standIn(c, sc, up, down);
       if (stand && c === '×') stand = likePlus(stand, sc);
       if (stand) {
@@ -457,7 +569,10 @@
     const items = [];
     for (const n of nodes) {
       const it = layoutAtom(E, n, sc);
-      if (it) items.push(it);
+      if (!it) continue;
+      if (n.sp) it.sp = true;
+      if (n.t === 'run' || n.t === 'text') it.word = n.s;
+      items.push(it);
     }
     // brackets stretch to what is inside them
     const stack = [];
@@ -487,18 +602,36 @@
     if (!a) return 0;
     const unary = b.c === '-' && (atStart || a.kind === 'open' || a.kind === 'rel' || a.kind === 'bin');
     if (a.kind === 'gap' || b.kind === 'gap') return 0; // a space that was asked for is the whole gap
+    const kept = keptSpace(a, b, unary);
+    if (kept !== null) return kept;
     const own = E && E.gaps ? ownGap(E, a, b, unary) : null;
     if (own !== null) return own;
     if (a.kind === 'rel' || b.kind === 'rel') return 0.7;
     if (a.kind === 'bin' && !(a.unary)) return 0.45;
     if (b.kind === 'bin' && !unary) return 0.45;
     if (a.kind === 'open' || b.kind === 'close') return 0.05;
-    if (a.kind === 'punct') return 0.3;
-    if (b.kind === 'punct') return 0.04;
+    if (a.kind === 'punct') return 0.4;
+    if (b.kind === 'punct') return 0.12; // at 0.04 the writer's short comma stood against the foot of a 1 and read as part of it
     if (a.kind === 'big' || b.kind === 'big') return 0.15;
     if (a.kind === 'frac' || b.kind === 'frac' || a.kind === 'sqrt' || b.kind === 'sqrt') return 0.2;
     if (a.kind === 'run' && b.kind === 'run') return 0.3;
     return 0.12;
+  }
+
+  /**
+   * A space typed between two things that are not operators is kept. TeX drops every plain space, which is right for a typesetter
+   * and wrong for a hand: "discont at x = -2" came out "discontatx=-2" and "f(3) = 0, f(7) = 2" as "f(3)=0,f(7)=2" (the comma
+   * read as part of the 0). Round = + - and inside brackets the usual spacing stays. A word (two or more letters, not sin or ln)
+   * on either side gets a word gap, a comma a clear gap, anything else ("x dx", "sin x") a small one. null: not a kept space.
+   */
+  const isWord = (s) => typeof s === 'string' && s.trim().split(/\s+/).some((w) => /^[A-Za-z]{2,}$/.test(w) && !WORDS.has(w));
+  function keptSpace(a, b, unary) {
+    if (!b.sp) return null;
+    if (a.kind === 'rel' || a.kind === 'open' || (a.kind === 'bin' && !a.unary)) return null;
+    if (b.kind === 'rel' || b.kind === 'close' || b.kind === 'punct' || (b.kind === 'bin' && !unary)) return null;
+    if (a.kind === 'punct') return 0.75;
+    if (isWord(a.word) || isWord(b.word)) return 0.95;
+    return 0.45;
   }
 
   /**
@@ -579,7 +712,10 @@
       x += 0.02 * sc;
     }
     if (sup) {
-      const base = Math.max(0.6 * sc, box.up - 0.45 * sc);
+      // the foot of an exponent at about the top of a small letter, and a little to its right: at 0.6 the 2 of x^2 and the x of e^x
+      // sat against the letter's shoulder and read as "x2" and "ex"
+      const base = Math.max(0.85 * sc, box.up - 0.4 * sc);
+      if (!n.primes) x += 0.07 * sc;
       place(out, sup, x, base);
       w = Math.max(w, x + sup.w);
       up = Math.max(up, base + sup.up);
@@ -649,7 +785,7 @@
           for (const c of Array.from(w)) E.ctx.missing.add(c);
           continue;
         }
-        if (out.length) x += 0.3 * sc;
+        if (out.length) x += 0.95 * sc; // a word gap: at 0.3 "disc ont at" read as one word
         place(out, box, x, 0);
         x += box.w;
         up = Math.max(up, box.up);
@@ -764,7 +900,7 @@
     const xh = o.xh;
     const margin = o.margin != null ? o.margin : xh * 1.2;
     const tanS = Math.tan(style.slant + (o.slantDelta * Math.PI) / 180);
-    const parsed = parse(text);
+    const parsed = parse(text, { stack: o.slash !== 'inline' });
     const lines = parsed.map((nodes) => row(E, nodes, 1));
 
     const baselines = [];
@@ -779,7 +915,7 @@
     const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
     lines.forEach((ln, i) => {
       const up = Math.max(ln.up, 1.7);
-      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (lines[i - 1].down + up + 0.7) * xh);
+      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (lines[i - 1].down + up + 1.0) * xh);
       baselines.push(base);
       const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
       const lined = aligned.length > 1 && ln.alignX !== undefined;
@@ -825,7 +961,7 @@
   function inline(style, tex, opts) {
     const o = Object.assign({ messiness: 0.3, variation: 0.4, seed: 1 }, opts || {});
     const E = createEngine(style, G.mulberry32(o.seed >>> 0), o);
-    const parsed = parse(tex);
+    const parsed = parse(tex, { stack: o.slash !== 'inline' });
     const nodes = parsed.length === 1 ? parsed[0] : [];
     const box = row(E, nodes, 1);
     return {

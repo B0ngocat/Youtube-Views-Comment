@@ -350,3 +350,31 @@ test('the one-file build has marks and anchors in it, and fill_pdf marks work fr
   assert.ok(!small.includes('PDFPageLeaf'), 'the build without PDF support still has no PDF library in it');
   assert.ok(small.includes('hand-drawn') || small.includes('findText'), 'and the pure parts are in it');
 });
+
+test('signChart: arrows out to both ends, a tick per point, numbers under the ticks and signs over the pieces', () => {
+  const c = M.signChart({ x: 100, y: 200, width: 150, points: ['-1', '1'], signs: ['+', '-', '+'], label: "f'" }, 8);
+  assert.deepEqual(c.marks.map((m) => m.type), ['arrow', 'arrow', 'line', 'line']);
+  assert.deepEqual([c.marks[0].x2, c.marks[1].x2], [100, 250], 'arrow heads at both ends');
+  const ticks = c.marks.slice(2).map((m) => m.x1);
+  assert.deepEqual(ticks, [150, 200], 'evenly spaced');
+  const nums = c.writing.filter((t) => /\d/.test(t.text));
+  assert.ok(nums.every((t) => t.line_y > 200 + 8), 'numbers under the line');
+  assert.ok(nums.every((t, k) => Math.abs(t.x + (t.width - 3 * 8) / 2 - ticks[k]) < 1), 'each centred on its tick');
+  const signs = c.writing.filter((t) => /^[+-]$/.test(t.text));
+  assert.equal(signs.length, 3);
+  assert.ok(signs.every((t) => t.line_y < 200), 'signs over the line');
+  assert.ok(signs[0].x < ticks[0] && signs[1].x > ticks[0] && signs[1].x < ticks[1] && signs[2].x > ticks[1], 'one sign per piece');
+  assert.ok(c.writing.find((t) => t.text === "f'").x < 100, 'the label at the left end');
+  assert.throws(() => M.signChart({ x: 0, y: 0, width: 100, points: ['1'], signs: ['+'] }, 8), /2 signs/);
+  assert.throws(() => M.signChart({ x: 0, y: 0, width: 100, points: [] }, 8), /points/);
+});
+
+test('fill_pdf draws a sign_chart mark as pen lines plus writing in the person\'s hand', async () => {
+  const pdf = await quiz();
+  const res = await call('fill_pdf', { pdf, marks: [{ page: 1, type: 'sign_chart', x: 120, y: 170, width: 160, points: ['a', 'b'], signs: ['+', '-', '+'] }] });
+  assert.ok(!res.result.isError, textOf(res));
+  const t = textOf(res);
+  assert.match(t, /mark 1 \(sign_chart\): on page 1 at y = 170, 4 pen lines and 5 pieces of writing/);
+  assert.match(t, /mark 4 \(page 1\): line from \(/, 'the ticks are reported as marks');
+  assert.ok((await inkLength(t.match(/Saved (\S+)/)[1])) > 1);
+});
