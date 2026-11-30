@@ -8,15 +8,15 @@ It is read into memory and never sent anywhere.
 Everything, for someone starting from scratch (no password): the whole project, both servers and a setup guide.
 Give this to an AI assistant and tell it to read START-HERE.txt inside:
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-engine.zip
-  sha256sum handwriting-engine.zip     # should be 9b7887c936ba45c280621467a5c8c9e2404293a3365788ab2b733717baa1b18f
+  sha256sum handwriting-engine.zip     # should be 8b9588a143545eabbee7c8b06142f24f10b39e8ceea1c9f82e82dc08c8626891
   unzip handwriting-engine.zip
 
 Just the server
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp.js
-  sha256sum handwriting-mcp.js     # should be 7af0ef9d1c287e70e9af6af6ac0703efe4d46510a96f5c109029f1ed687cd92f
+  sha256sum handwriting-mcp.js     # should be 040393656cc7df4e80b355a29d681442f65e58b2be6bd6c63dae9a2316431fca
 
 A version that can also read and fill PDFs (2 MB) is https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp-pdf.js
-  sha256 5ae828d2dc352cd26f69466b8500e2b061fb68e58537af0e7ceb4ecf61815718
+  sha256 928042ca23b1851b5bb3bf7759b6f29e39fbce1e81f7a8b8703a9cf5a7185fdd
 
 Run it (speaks MCP over stdin/stdout). The owner's handwriting is published on the site, locked with a password, and this copy
 already knows where it is, so all it needs is the password, which the owner gives you:
@@ -73,6 +73,12 @@ fill_pdf fitting: too long for a box means wrap onto more lines, then grow the b
 nearest printed text; grow: false forbids it), and only then shrink, never below min_size_ratio (default 0.8) of the size asked
 for. The report says per answer: fits as it is / WRAPPED / box GROWN / SHRUNK / DOES NOT FIT. Read it, and fix the box or the text
 instead of handing in answers at visibly different sizes.
+
+Their page, not a generated one (from the owner's real homework next to an AI's): --letter-pt 7.5 on letter paper (they write
+small); in kind math a/b is stacked as they write it (dy/dx, x/2; exponents keep the slash; \slash stays a slash) and typed
+spaces are kept; write the work (f'(x) = ..., factor, solve), not answer-key labels (Der:, CP:, EP:); one statement per row;
+32^2 not "32 squared"; kind mixed for sentences with math; a sign_chart mark (x, y, width, points, signs, label) on every
+increasing/decreasing or extrema problem; use the room in the box. Read "Looking like THEIR page" in FOR-THE-AI.txt.
 
 Big pages and picture pages: letter_height_pt defaults to 9.5 (right for letter/A4). On a slide-sized page (1920 or 2560 pt wide,
 a Canva export) scale it with the page, around 16 pt on a 2560 pt page, and compare an x with the print; fill_pdf warns when you do not.
