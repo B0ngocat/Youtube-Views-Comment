@@ -74,7 +74,7 @@
         Object.assign({}, look || {}, {
           xh: ENGINE_XH,
           width: Math.max(60, Math.round(box.w / K)),
-          lineHeight: step ? step / xhPt : 3, // text at 2.5 let descenders of one line touch the tall letters of the next
+          lineHeight: step ? step / xhPt : box.kind === 'math' ? 3.4 : 3, // text at 2.5 let descenders touch the next line; the owner's rows of working are about 3.3 apart
           snapLines: step ? true : undefined,
           sizeDrift: look && look.sizeDrift !== undefined ? look.sizeDrift : 0.35, // a short answer does not change size from word to word the way a page does
           seed: box.seed === undefined ? 1 : box.seed, // 0 is a seed too

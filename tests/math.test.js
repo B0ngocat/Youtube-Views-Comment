@@ -181,7 +181,7 @@ test('an exponent sits above the letter, not against its shoulder', () => {
   assert.ok(left > base.w + 0.08, 'and clear of it to the right');
 });
 
-test('a bracket the writer drew tall on the pad is brought to about 1.3 digits, and still grows round something tall', () => {
+test('a bracket the writer drew tall on the pad is brought to about 1.2 digits, and still grows round something tall', () => {
   const words = WORDS.concat(['(', ')', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '12', '345', '(x)']);
   // brackets written 1.6 times as tall as the fake writer's usual ones (round the middle of the x-height), as the user's were
   const taller = (r) => Object.assign({}, r, { strokes: r.strokes.map((st) => st.map(([x, y, t, pr]) => [x, r.baseline - r.xh / 2 + (y - (r.baseline - r.xh / 2)) * 1.6, t, pr])) });
@@ -189,7 +189,7 @@ test('a bracket the writer drew tall on the pad is brought to about 1.3 digits, 
   assert.ok(st.byChar.has('('), 'the writer has brackets');
   const digits = M.inline(st, '7', { seed: 1 });
   const paren = M.inline(st, '(x)', { seed: 1 });
-  assert.ok(paren.up + paren.down < 1.45 * (digits.up + digits.down) + 0.05, `brackets ${(paren.up + paren.down).toFixed(2)} high against a digit of ${(digits.up + digits.down).toFixed(2)}`);
+  assert.ok(paren.up + paren.down < 1.35 * (digits.up + digits.down) + 0.05, `brackets ${(paren.up + paren.down).toFixed(2)} high against a digit of ${(digits.up + digits.down).toFixed(2)}`);
   const tall = M.inline(st, '(\\frac{1}{x})', { seed: 1 });
   assert.ok(tall.up + tall.down > paren.up + paren.down + 0.8, 'round a fraction they still stretch');
 });
