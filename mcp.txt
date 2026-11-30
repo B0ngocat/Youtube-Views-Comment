@@ -8,15 +8,15 @@ It is read into memory and never sent anywhere.
 Everything, for someone starting from scratch (no password): the whole project, both servers and a setup guide.
 Give this to an AI assistant and tell it to read START-HERE.txt inside:
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-engine.zip
-  sha256sum handwriting-engine.zip     # should be 8b9588a143545eabbee7c8b06142f24f10b39e8ceea1c9f82e82dc08c8626891
+  sha256sum handwriting-engine.zip     # should be 768fd5ae6ebe0930538ded8867dce8b1702fe4b9eb52a2fb5d1fe93677b49a0a
   unzip handwriting-engine.zip
 
 Just the server
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp.js
-  sha256sum handwriting-mcp.js     # should be 040393656cc7df4e80b355a29d681442f65e58b2be6bd6c63dae9a2316431fca
+  sha256sum handwriting-mcp.js     # should be 96372ea93b129c70398d4c4e2397ef3cbd26b9860512b32c5ce9bbaca32170cc
 
 A version that can also read and fill PDFs (2 MB) is https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp-pdf.js
-  sha256 928042ca23b1851b5bb3bf7759b6f29e39fbce1e81f7a8b8703a9cf5a7185fdd
+  sha256 978f48e3a88cc5548ab83d695f59c703a4d378d0529acbcb27e9ecb24272d3aa
 
 Run it (speaks MCP over stdin/stdout). The owner's handwriting is published on the site, locked with a password, and this copy
 already knows where it is, so all it needs is the password, which the owner gives you:

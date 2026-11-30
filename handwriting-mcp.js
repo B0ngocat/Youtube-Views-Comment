@@ -3590,7 +3590,7 @@ module.exports = { createTools };
         Object.assign({}, look || {}, {
           xh: ENGINE_XH,
           width: Math.max(60, Math.round(box.w / K)),
-          lineHeight: step ? step / xhPt : 3, // text at 2.5 let descenders of one line touch the tall letters of the next
+          lineHeight: step ? step / xhPt : box.kind === 'math' ? 3.4 : 3, // text at 2.5 let descenders touch the next line; the owner's rows of working are about 3.3 apart
           snapLines: step ? true : undefined,
           sizeDrift: look && look.sizeDrift !== undefined ? look.sizeDrift : 0.35, // a short answer does not change size from word to word the way a page does
           seed: box.seed === undefined ? 1 : box.seed, // 0 is a seed too
@@ -5598,13 +5598,13 @@ module.exports = { createTools };
     /**
      * A bracket written on its own (the Symbols round) is as tall as the writer made it on the pad: in the user's data 2.6 x-heights
      * from above an f to well under the line, so f(x) and (x+4)(3x-2) wore brackets twice the height of their own on paper (about
-     * 1.3 digits). It is brought down to that, centred where digits are; anything taller inside still stretches it (fence).
+     * 1.2 digits). It is brought down to that, centred where digits are; anything taller inside still stretches it (fence).
      */
     function tameBracket(box, sc) {
       const m = measure(box.strokes);
       const h = m.maxY - m.minY;
-      const want = 1.3 * DIGIT * sc;
-      if (!(h > want * 1.08)) return box;
+      const want = 1.2 * DIGIT * sc;
+      if (!(h > want * 1.05)) return box;
       const k = want / h;
       const kx = Math.sqrt(k);
       const top = AXIS * sc + want / 2;
