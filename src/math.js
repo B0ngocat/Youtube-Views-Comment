@@ -99,6 +99,9 @@
           out.push({ k: 'ch', v: s[i + 1] }); // \% \$ \{ and so on: the character itself
           i += 2;
         }
+      } else if (c === '&') {
+        out.push({ k: 'align' }); // f(x) &= ... \\ &= ...: the rows line up at their & (the = signs under each other)
+        i++;
       } else if (c === '{' || c === '}' || c === '^' || c === '_') {
         out.push({ k: c });
         i++;
@@ -177,6 +180,9 @@
       if (t.k === 'gap') {
         i++;
         return { t: 'gap', w: t.v };
+      } else if (t.k === 'align') {
+        i++;
+        return { t: 'align' };
       } else if (t.k === 'text') {
         i++;
         n = { t: 'text', s: t.v };
@@ -324,15 +330,22 @@
   function createEngine(style, rng, opts) {
     const messiness = opts.messiness;
     // wordReuse: a word the writer recorded (dy, dx, x, 12) is written back from their own strokes, as in plain text
-    const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map() };
+    const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map(), ids: [], runs: [], runNo: 0 }; // ids: the examples written, in order (a redo compares them)
     const sample = Y.synthWord(style, 'x', G.mulberry32(1), { variation: 0, messiness: 0, usage: new Map(), missing: new Set(), rhythm: true });
     const ws = sample ? sample.strokes.flatMap((s) => s.pts.map((p) => p.w)).sort((a, b) => a - b) : [1.2];
     const PEN = ws[ws.length >> 1] || 1.2;
 
     /** The writer's own writing of `text`, scaled by sc. */
     function written(text, sc) {
-      const w = Y.synthWord(style, text, rng, ctx);
+      // redo: opts.runSet = {pins, take} by run number (the order of calls to this function). synthWord takes ONE number from the shared
+      // rng whatever it draws, and this function takes one gaussian after it, so pinning or retaking one run moves no other run's stream.
+      const k = ctx.runNo++;
+      const rs = opts.runSet;
+      const w = Y.synthWord(style, text, rng, ctx, rs && rs.pins ? rs.pins[k] || null : null, rs && rs.take ? rs.take[k] || 0 : 0);
       if (!w) return null;
+      const ids = w.choices.map((c) => c.unit.id);
+      ctx.runs[k] = { text, pins: w.pins, ids };
+      for (const id of ids) ctx.ids.push(id);
       const jitter = 1 + 0.03 * messiness * G.gaussian(rng);
       return boxOf(clone(w.strokes, 0, 0, sc * jitter, sc * jitter));
     }
@@ -380,12 +393,30 @@
       return Math.abs(shift) < 0.02 * sc ? box : boxOf(clone(box.strokes, 0, shift, 1, 1));
     }
 
+    // The size of the writer's own +, in x-heights (the larger side of its ink box), or null: a drawn x is sized to it, because the
+    // stand-in on its own (0.7 x-heights) came out visibly smaller than the + and = around it and read as a dot or a letter x.
+    const plusSizes = (style.byChar.get('+') || []).filter((u) => u.strokes.length).map((u) => Math.max(u.box.maxX - u.box.minX, u.box.maxY - u.box.minY));
+    plusSizes.sort((a, b) => a - b);
+    const PLUS = plusSizes.length ? plusSizes[plusSizes.length >> 1] : null;
+
+    /** A drawn x as big as the writer's + (its arms on the diagonals of a box 0.85 of the +), and never under 0.8 x-heights. */
+    function likePlus(box, sc) {
+      const m = measure(box.strokes);
+      const size = Math.max(m.maxX - m.minX, m.maxY - m.minY);
+      const want = Math.min(1.6, Math.max(0.8, PLUS ? 0.85 * PLUS : 0.8)) * sc;
+      if (!(size > 0) || Math.abs(want - size) < 0.02 * sc) return box;
+      const k = want / size;
+      const cy = (m.minY + m.maxY) / 2;
+      return boxOf(box.strokes.map((s) => ({ taperStart: s.taperStart, taperEnd: s.taperEnd, pts: s.pts.map((p) => ({ x: (p.x - m.minX) * k, y: cy + (p.y - cy) * k, w: p.w })) })));
+    }
+
     /** A box for a single symbol: the writer's own if they have written it, else a stand-in. */
     function symbol(c, sc, up, down) {
       const have = style.byChar.get(c);
       const mine = have && have.length >= (OPERATORS.has(c) ? 2 : 1) ? written(c, sc) : null;
       if (mine) return OPERATORS.has(c) ? onAxis(mine, sc) : mine;
-      const stand = standIn(c, sc, up, down);
+      let stand = standIn(c, sc, up, down);
+      if (stand && c === '×') stand = likePlus(stand, sc);
       if (stand) {
         ctx.standIns.add(c);
         const placed = OPERATORS.has(c) ? onAxis(stand, sc) : stand;
@@ -415,7 +446,11 @@
       return { w: natural.w * sx, up: wantUp, down: wantDown, strokes };
     }
 
-    return { ctx, written, drawn, standIn, symbol, fence, PEN, line };
+    // the writer's own room round =, + and brackets (style.mathGaps), with a little hand-to-hand variation from a stream of its own,
+    // so the letters drawn are the same as without it (the layout's rng is not touched)
+    const gaps = style.mathGaps || null;
+    const grng = gaps ? G.mulberry32(((Number(opts.seed) || 1) ^ 0x5bd1e995) >>> 0) : null;
+    return { ctx, written, drawn, standIn, symbol, fence, PEN, line, gaps, grng };
   }
 
   function layoutNodes(E, nodes, sc) {
@@ -439,18 +474,21 @@
         if (up > 1.4 * sc || down > 0.5 * sc) {
           const a = E.fence(items[o].c, sc, up, down);
           const b = E.fence(it.c, sc, up, down);
-          if (a) items[o].box = a;
-          if (b) it.box = b;
+          // a stretched bracket keeps its exponent: (4x^2 - x)^{1/5} lost the 1/5 when the brackets grew around the x^2
+          if (a) items[o].box = items[o].box.parts ? attachScripts(E, items[o].n, a, sc, items[o].box.parts) : a;
+          if (b) it.box = it.box.parts ? attachScripts(E, it.n, b, sc, it.box.parts) : b;
         }
       }
     });
     return items;
   }
 
-  function gapBetween(a, b, atStart) {
+  function gapBetween(a, b, atStart, E) {
     if (!a) return 0;
     const unary = b.c === '-' && (atStart || a.kind === 'open' || a.kind === 'rel' || a.kind === 'bin');
     if (a.kind === 'gap' || b.kind === 'gap') return 0; // a space that was asked for is the whole gap
+    const own = E && E.gaps ? ownGap(E, a, b, unary) : null;
+    if (own !== null) return own;
     if (a.kind === 'rel' || b.kind === 'rel') return 0.7;
     if (a.kind === 'bin' && !(a.unary)) return 0.45;
     if (b.kind === 'bin' && !unary) return 0.45;
@@ -463,46 +501,81 @@
     return 0.12;
   }
 
+  /**
+   * The gap the writer leaves between two items, when their own equations say (style.mathGaps), else null for the fixed numbers.
+   * Each gap varies by about +-15% (a hand never spaces twice the same).
+   */
+  function ownGap(E, a, b, unary) {
+    const g = E.gaps;
+    let v = null;
+    if ((a.kind === 'rel' || b.kind === 'rel') && g.rel !== undefined) v = g.rel;
+    else if (((a.kind === 'bin' && !a.unary) || (b.kind === 'bin' && !unary)) && g.bin !== undefined) v = g.bin;
+    else if ((a.kind === 'open' || b.kind === 'close') && g.inner !== undefined) v = g.inner;
+    else if (b.kind === 'open' && a.kind !== 'bin' && a.kind !== 'rel' && g.outer !== undefined) v = g.outer;
+    if (v === null) return null;
+    return v * (1 + 0.3 * (E.grng() - 0.5));
+  }
+
   /** Lay items left to right on one baseline. Returns a box. */
   function row(E, nodes, sc) {
-    const items = layoutNodes(E, nodes, sc);
+    const all = layoutNodes(E, nodes, sc);
+    // an & takes no room and is not a neighbour: it only says where this row lines up with the others (alignX: the left edge of
+    // what follows it, after its gap)
+    const marks = new Set();
+    const items = [];
+    for (const it of all) {
+      if (it.kind === 'align') marks.add(items.length);
+      else items.push(it);
+    }
     const out = [];
     let x = 0;
     let up = 0;
     let down = 0;
+    let alignX;
     items.forEach((it, i) => {
       const prev = items[i - 1];
       if (prev && prev.kind === 'bin' && prev.c === '-' && (i === 1 || (items[i - 2] && ['open', 'rel', 'bin'].includes(items[i - 2].kind)))) prev.unary = true;
-      x += gapBetween(prev, it, i === 0) * sc;
+      x += gapBetween(prev, it, i === 0, E) * sc;
+      if (marks.has(i) && alignX === undefined) alignX = x;
       place(out, it.box, x, it.dy || 0);
       x += it.box.w;
       up = Math.max(up, it.box.up + (it.dy || 0));
       down = Math.max(down, it.box.down - (it.dy || 0));
     });
-    return { w: x, up, down, strokes: out };
+    if (marks.has(items.length) && alignX === undefined) alignX = x; // an & at the very end
+    return alignX === undefined ? { w: x, up, down, strokes: out } : { w: x, up, down, strokes: out, alignX };
   }
 
-  function attachScripts(E, n, box, sc) {
+  /**
+   * A box with its superscript, subscript and primes. `pre` is the `parts` of an earlier call for the same node: the scripts as they
+   * were drawn then, placed again on a new base (a bracket that has since been stretched), so nothing is drawn twice.
+   */
+  function attachScripts(E, n, box, sc, pre) {
     if (!n.sup && !n.sub && !n.primes) return box;
     const out = [];
     place(out, box, 0, 0);
     const ssc = sc * 0.7;
-    const sup = n.sup ? row(E, n.sup, ssc) : null;
-    const sub = n.sub ? row(E, n.sub, ssc) : null;
+    const sup = pre ? pre.sup : n.sup ? row(E, n.sup, ssc) : null;
+    const sub = pre ? pre.sub : n.sub ? row(E, n.sub, ssc) : null;
+    const primes = pre ? pre.primes : [];
     let x = box.w + 0.05 * sc;
     let w = box.w;
     let up = box.up;
     let down = box.down;
     if (n.primes) {
-      // y' and f'': a short slanted stroke just over the top right of the letter, whatever height the writer's own apostrophe has
+      // y' and f'': a slanted stroke over the top right of the letter, whatever height the writer's own apostrophe has. Clear of the
+      // letter and of each other, and long enough to read as a prime: short ticks close together read as the dot of an i ("f''" as "fi").
       const top = Math.max(box.up, sc); // the top of the letter, and at least the x-height
+      const foot = Math.max(0.95 * sc, top - 0.42 * sc);
+      x += 0.08 * sc;
       for (let k = 0; k < n.primes; k++) {
-        const pr = E.drawn([[[0.09, 0.46], [0.03, 0.0]]], sc);
-        place(out, pr, x, top - 0.26 * sc);
-        x += pr.w + 0.08 * sc;
+        const pr = pre ? primes[k] : E.drawn([[[0.1, 0.62], [0.02, 0.0]]], sc);
+        if (!pre) primes.push(pr);
+        place(out, pr, x, foot);
+        x += pr.w + 0.16 * sc;
         w = Math.max(w, x);
       }
-      up = Math.max(up, top + 0.22 * sc);
+      up = Math.max(up, foot + 0.64 * sc);
       x += 0.02 * sc;
     }
     if (sup) {
@@ -517,7 +590,7 @@
       w = Math.max(w, x + sub.w);
       down = Math.max(down, -base + sub.down);
     }
-    return { w, up, down, strokes: out };
+    return { w, up, down, strokes: out, parts: { sup, sub, primes } };
   }
 
   function layoutAtom(E, n, sc) {
@@ -563,6 +636,7 @@
       return { kind: 'run', box: attachScripts(E, n, { w, up: y + 0.25 * sc, down: inner.down, strokes: out }, sc) };
     }
     if (n.t === 'gap') return { kind: 'gap', box: { w: n.w * sc, up: 0, down: 0, strokes: [] } };
+    if (n.t === 'align') return { kind: 'align', box: { w: 0, up: 0, down: 0, strokes: [] } };
     if (n.t === 'text') {
       // plain text inside math: each word written as a word, with word gaps between (and no operator spacing in "-int")
       const out = [];
@@ -591,7 +665,7 @@
       let box = E.symbol(c, sc);
       if (!box) return null;
       box = attachScripts(E, n, box, sc);
-      return { kind, c, box };
+      return { kind, c, box, n };
     }
     if (n.t === 'group') {
       const box = attachScripts(E, n, row(E, n.a, sc), sc);
@@ -685,7 +759,8 @@
   function layout(style, text, opts) {
     const o = Object.assign({ xh: 34, width: 900, lineHeight: 3.1, messiness: 0.3, variation: 0.4, slantDelta: 0, seed: 1 }, opts || {});
     const rng = G.mulberry32(o.seed);
-    const E = createEngine(style, rng, o);
+    if (o.redo && o.redo.length) return Y.redoLayout(style, o.redo, (patch) => layout(style, text, Object.assign({}, o, patch, { redo: null })));
+    const E = createEngine(style, rng, Object.assign({}, o, { runSet: o.runs ? o.runs[0] : null }));
     const xh = o.xh;
     const margin = o.margin != null ? o.margin : xh * 1.2;
     const tanS = Math.tan(style.slant + (o.slantDelta * Math.PI) / 180);
@@ -696,19 +771,33 @@
     const strokes = [];
     let base = margin;
     let widest = 0;
+    // rows with an & line up there (the = of each step under the one before), the others start at the margin
+    const aligned = lines.filter((ln) => ln.alignX !== undefined);
+    const target = aligned.length > 1 ? Math.max(...aligned.map((ln) => ln.alignX)) : 0;
+    // opts.hand: rows placed by hand, not by a ruler. Each row after the first starts (or lines up) a little off, and leans a little.
+    // From a stream of its own, so the letters are the same as without it.
+    const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
     lines.forEach((ln, i) => {
       const up = Math.max(ln.up, 1.7);
       base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (lines[i - 1].down + up + 0.7) * xh);
       baselines.push(base);
       const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
+      const lined = aligned.length > 1 && ln.alignX !== undefined;
+      let dx = lined ? target - ln.alignX : 0;
+      let tilt = 0;
+      if (hrng) {
+        const off = (hrng() * 2 - 1) * (lined ? 0.25 : 0.4);
+        if (i > 0) dx = Math.max(dx === 0 ? 0 : -0.25, dx + off);
+        tilt = 0.009 * G.gaussian(hrng); // about half a degree
+      }
       for (const s of ln.strokes) {
         strokes.push({
           taperStart: s.taperStart,
           taperEnd: s.taperEnd,
-          pts: s.pts.map((p) => ({ x: margin + (p.x + p.y * tanS) * xh, y: base - p.y * xh + drift, w: p.w })),
+          pts: s.pts.map((p) => ({ x: margin + (p.x + dx + p.y * tanS) * xh, y: base - (p.y + tilt * p.x) * xh + drift, w: p.w })),
         });
       }
-      widest = Math.max(widest, ln.w + Math.max(0, ln.up) * Math.abs(tanS));
+      widest = Math.max(widest, dx + ln.w + Math.max(0, ln.up) * Math.abs(tanS));
     });
     const last = lines[lines.length - 1] || { down: 0 };
     const height = (baselines.length ? baselines[baselines.length - 1] : margin) + (Math.max(last.down, 0.8) + 0.8) * xh + margin * 0.5;
@@ -723,6 +812,33 @@
       baselines,
       xh,
       lineHeightPx: o.lineHeight * xh,
+      runBoxes: [E.ctx.runs], // the runs written, in order, with the examples each used (redo)
+    };
+  }
+
+  /**
+   * One TeX fragment as an inline box, for mixed.js: engine units (x from 0, y up from the baseline, x-height 1), no slant,
+   * no page. Its own random stream is `opts.seed`, so a fragment never disturbs the text around it. `lines` is how many
+   * rows the TeX had (a box is one row; the caller decides what to do with more).
+   * opts: {seed, messiness, variation, wordReuse}. Returns {strokes, w, up, down, lines, missing, unknown, standIns}.
+   */
+  function inline(style, tex, opts) {
+    const o = Object.assign({ messiness: 0.3, variation: 0.4, seed: 1 }, opts || {});
+    const E = createEngine(style, G.mulberry32(o.seed >>> 0), o);
+    const parsed = parse(tex);
+    const nodes = parsed.length === 1 ? parsed[0] : [];
+    const box = row(E, nodes, 1);
+    return {
+      strokes: box.strokes,
+      w: box.w,
+      up: box.up,
+      down: box.down,
+      lines: parsed.length,
+      missing: Array.from(E.ctx.missing),
+      unknown: parsed.unknown,
+      standIns: Array.from(new Set([...E.ctx.standIns, ...E.ctx.substituted])),
+      ids: E.ctx.ids,
+      runs: E.ctx.runs,
     };
   }
 
@@ -733,7 +849,7 @@
       'Symbols: ' + sym.join('  '),
       'Words (written as words): ' + Array.from(WORDS).map((w) => '\\' + w).join(' '),
       'Marks over a letter: ' + Object.keys(OVER).map((w) => '\\' + w + '{x}').join(' ') + "   Primes: y' f'' \\prime",
-      'Structure: x^2 x_1 x_i^2  \\frac{a}{b} \\dfrac \\sqrt{x} \\sqrt[3]{x} sqrt(x) cubert(x)  \\int \\sum \\prod with _ and ^  \\lim_{x \\to 0}  \\left( \\right)  \\text{words} \\mathrm{} \\operatorname{}  \\, \\; \\: \\quad \\qquad \\  and a line break (\\\\ or a new line)',
+      'Structure: x^2 x_1 x_i^2  \\frac{a}{b} \\dfrac \\sqrt{x} \\sqrt[3]{x} sqrt(x) cubert(x)  \\int \\sum \\prod with _ and ^  \\lim_{x \\to 0}  \\left( \\right)  \\text{words} \\mathrm{} \\operatorname{}  \\, \\; \\: \\quad \\qquad \\  and a line break (\\\\ or a new line), with & where the rows line up (f(x) &= ... \\\\ &= ...)',
     ].join('\n');
   }
 
@@ -760,7 +876,7 @@
       .map((x) => x.c);
   }
 
-  const api = { layout, parse, tokenize, supportedCommands, suggestCommands, COMMANDS };
+  const api = { layout, inline, parse, tokenize, supportedCommands, suggestCommands, COMMANDS };
   root.HW = root.HW || {};
   root.HW.math = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

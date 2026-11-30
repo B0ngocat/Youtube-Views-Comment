@@ -164,7 +164,7 @@
           if (nat && nat.ch === fb.ch && !nat.skipped && !list.includes(nat)) list = list.concat([nat]); // never one the writer crossed out
         }
         for (const unit of list) {
-          const cand = { unit, scale: fb.scale, accent: fb.accent, flip: fb.flip };
+          const cand = { unit, scale: fb.scale, accent: fb.accent, flip: fb.flip, j };
           let c = h.cost + transCost(prev, cand);
           if (!prev && unit.entry.mid) c += 2;
           if (j === n - 1 && unit.exit.mid) c += 0.6;
@@ -689,10 +689,14 @@
    * A word takes one number from `rng` and makes its own streams from it, one for picking letters and
    * one for everything after (spacing, wobble), so what happens to one word cannot change another.
    * pins: see chooseUnits.
+   * take (redo): 0 is the plain word. Another number mixes itself into this word's seed, so it gets streams of its own (other
+   * examples, other spacing) and nothing else on the page notices: the number taken from `rng` is the same either way.
+   * The result's `pins` are the examples it used, one id (or null) per character, ready to be given back as pins.
    */
-  function synthWord(style, word, rng, ctx, pins) {
+  function synthWord(style, word, rng, ctx, pins, take) {
     const chars = expandChars(word).filter((c) => !/\s/.test(c));
-    const seed = Math.floor(rng() * 4294967296) >>> 0;
+    let seed = Math.floor(rng() * 4294967296) >>> 0;
+    if (take) seed = takeSeed(seed, take);
     if (!chars.length) return null;
     const crng = G.mulberry32(seed);
     // a word the writer wrote is written back as they wrote it, unless the page has asked for specific letters
@@ -707,7 +711,231 @@
     deform(strokes, arng, ctx.messiness, !ctx.rhythm);
     const b = bounds(strokes);
     for (const s of strokes) for (const p of s.pts) p.x -= b.minX;
-    return { strokes, width: b.maxX - b.minX, joins: strokes.joins, choices, spans: spans.map(([lo, hi]) => [lo - b.minX, hi - b.minX]) };
+    const used = chars.map(() => null);
+    for (const c of choices) if (c.j !== undefined) used[c.j] = c.unit.id;
+    return { strokes, width: b.maxX - b.minX, joins: strokes.joins, choices, spans: spans.map(([lo, hi]) => [lo - b.minX, hi - b.minX]), pins: used };
+  }
+
+  /** A word's seed for take number `take` (1, 2, ...): a different seed for each, the same every time. */
+  const takeSeed = (seed, take) => (Math.imul(seed ^ Math.imul(take, 0x27d4eb2f), 0x85ebca6b) + Math.imul(take, 0x9e3779b1)) >>> 0;
+
+  // ---- inline boxes (mixed.js) -----------------------------------------------------------
+
+  // mixed.js puts a marker for each inline box (a piece of math, laid out already) into the text: MARK_OPEN, the box's number, MARK_CLOSE.
+  // Characters from the private use area, which nobody types.
+  const MARK_OPEN = '\uE000';
+  const MARK_CLOSE = '\uE001';
+  const MARK_RE = /\uE000(\d+)\uE001/;
+
+  const cloneStrokes = (strokes, dx) => strokes.map((s) => ({ taperStart: s.taperStart, taperEnd: s.taperEnd, pts: s.pts.map((p) => ({ x: p.x + dx, y: p.y, w: p.w })) }));
+
+  /**
+   * A "word" that holds inline boxes, with or without plain text stuck to them ("(", then a box, then ","), as one unbreakable
+   * piece in engine units like synthWord's. It takes ONE number from `rng` however many parts it has and whatever is in them,
+   * and gives each text part a stream of its own, so editing a box never changes the letters of any other word.
+   * The boxes are never changed (they are copied). Returns what synthWord returns plus up and down (x-heights of the boxes).
+   */
+  function synthCompound(style, word, rng, ctx, boxes, pinsParts) {
+    const seed = Math.floor(rng() * 4294967296) >>> 0;
+    const parts = word.split(/(\uE000\d+\uE001)/).filter(Boolean);
+    const strokes = [];
+    const choices = [];
+    const spans = [];
+    let x = 0;
+    let up = 0;
+    let down = 0;
+    let prev = null;
+    const partPins = []; // per part: the examples a text part used (null for a box), to give back as pins
+    parts.forEach((part, j) => {
+      const m = MARK_RE.exec(part);
+      let piece = null;
+      let w = 0;
+      let t = null;
+      if (m) {
+        const box = boxes[Number(m[1])];
+        if (!box) return;
+        piece = cloneStrokes(box.strokes, 0);
+        w = box.w;
+        up = Math.max(up, box.up);
+        down = Math.max(down, box.down);
+      } else {
+        t = synthWord(style, part, G.mulberry32((seed + 7919 * (j + 1)) >>> 0), ctx, pinsParts ? pinsParts[j] : null);
+        if (!t) return;
+        partPins[j] = t.pins;
+        piece = t.strokes;
+        w = t.width;
+      }
+      // a mark of punctuation stays close to the box before it, anything else gets the gap of a letter pair
+      if (prev) x += prev.math && !m && /^[.,;:!?)\]]/.test(part) ? 0.08 : 0.25;
+      if (t) {
+        for (const c of t.choices) choices.push(c);
+        for (const sp of t.spans) spans.push([sp[0] + x, sp[1] + x]);
+      }
+      for (const s of piece) {
+        for (const p of s.pts) p.x += x;
+        strokes.push(s);
+      }
+      x += w;
+      prev = { math: !!m };
+    });
+    if (!strokes.length) return null;
+    return { strokes, width: x, joins: [], choices, spans, up, down, pins: partPins };
+  }
+
+  // ---- redo one word ----------------------------------------------------------------------
+
+  const stripPunct = (w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  const sameIds = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const REDO_TRIES = 12; // other streams tried for each take that is asked for
+
+  function redoError(msg) {
+    const e = new Error(msg);
+    e.redo = true;
+    return e;
+  }
+
+  /**
+   * Which word (or piece of math) does a redo request mean? `entries` are what the layout holds: {type: 'word', n, text} (n is the
+   * layout's own word number) and {type: 'math', k, text} (k counts the pieces of math). The whole token is matched first, then the
+   * TeX of a piece of math, then tokens with leading and trailing punctuation taken off ("9.81" finds "9.81," and "(9.81)").
+   */
+  function redoMatches(entries, req) {
+    const words = entries.filter((e) => e.type === 'word');
+    const maths = entries.filter((e) => e.type === 'math');
+    const runs = entries.filter((e) => e.type === 'run');
+    const hasMath = req.math !== undefined && req.math !== null;
+    // a written run (digits with their point, a letter run) of a kind math answer, or of piece `math` of a kind mixed one
+    if ((hasMath && req.word) || (!words.length && !maths.length)) {
+      const pool = hasMath ? runs.filter((e) => e.box === req.math - 1) : runs;
+      const w = String(req.word);
+      const exact = pool.filter((e) => e.text === w);
+      if (exact.length) return { list: exact };
+      const core = stripPunct(w);
+      return { list: core ? pool.filter((e) => stripPunct(e.text) === core) : [] };
+    }
+    if (hasMath) return { list: maths.slice(req.math - 1, req.math) };
+    const w = String(req.word);
+    const squash = (t) => t.replace(/\s+/g, ' ').trim();
+    const exact = words.filter((e) => e.text === w);
+    if (exact.length) return { list: exact };
+    const tex = maths.filter((e) => squash(e.text) === squash(w) || '$' + squash(e.text) + '$' === squash(w));
+    if (tex.length) return { list: tex };
+    const core = stripPunct(w);
+    return { list: core ? words.filter((e) => stripPunct(e.text) === core) : [] };
+  }
+
+  /** The distinct characters of a word the writer has at most one usable example of, for the report. */
+  function fewExamples(style, text) {
+    const few = [];
+    for (const ch of new Set(expandChars(text))) {
+      if (/\s/.test(ch)) continue;
+      const fb = S.fallbackFor(style, ch);
+      if (fb && (style.byChar.get(fb.ch) || []).length <= 1 && !few.includes(ch)) few.push(ch);
+    }
+    return few;
+  }
+
+  /**
+   * Redraws chosen words of a layout and keeps every other word as it was. `run(patch)` lays the text out once with `patch` merged into
+   * the options. The page picks each word's letters from state it shares with the words before it (which examples were used, which
+   * recorded words were pasted), so simply drawing one word again would change all the words after it. Instead: lay the text out as it
+   * is (that tells every word's examples), then lay it out again with every other word pinned to those examples (`pins`) and the chosen
+   * word on a stream of its own (`retake`: the take number is mixed into that word's seed). Every other word keeps its examples;
+   * positions may shift a little because the redone word has another width.
+   *
+   * requests: [{word, nth, take, math}]. Take 1 is a different drawing than the plain one, take 2 another, and so on: each take is the
+   * next stream (at most REDO_TRIES of them for each) whose examples differ from the plain drawing and from the earlier takes. If there
+   * is none (a digit with one clean example) the word stays as it was and the report says so. Throws (error.redo) when a word is not in
+   * the text. Returns the layout, with `redo`: one report per request {word, math, text, nth, take, usedTake, matches, ok, changed, total, reason}.
+   */
+  function redoLayout(style, requests, run) {
+    const first = run({});
+    const entries = [];
+    first.words.forEach((w, n) => {
+      if (w && !w.compound) entries.push({ type: 'word', n, text: w.text });
+    });
+    (first.mathTex || []).forEach((tex, k) => entries.push({ type: 'math', k, text: tex }));
+    // the written runs of every piece of math (kind math: one piece), in the order they were drawn: what redo of a run points at
+    (first.runBoxes || []).forEach((runs, box) => runs.forEach((r, k) => entries.push({ type: 'run', box, k, text: r.text })));
+    const nameOf = (req) => (req.math !== undefined && req.math !== null && !req.word ? 'math piece ' + req.math : '"' + req.word + '"');
+    const slots = requests.map((req, i) => {
+      const m = redoMatches(entries, req);
+      if (!m.list.length || (req.nth && req.nth > m.list.length)) {
+        const have = entries.filter((e) => e.type === 'word').map((e) => '"' + e.text + '"');
+        const why = m.list.length ? `has ${m.list.length} match${m.list.length === 1 ? '' : 'es'}, so nth ${req.nth} does not exist` : 'is not in the text';
+        const maths = (first.mathTex || []).map((t, k) => `${k + 1}: ${t}`);
+        const runs = entries.filter((e) => e.type === 'run' && (req.math == null || e.box === req.math - 1)).map((e) => '"' + e.text + '"');
+        throw redoError(`redo ${i + 1}: ${nameOf(req)} ${why}.${have.length || !runs.length ? ' The words are: ' + (have.join(', ') || '(none)') + '.' : ''}${maths.length ? ' The pieces of math are: ' + maths.join(' | ') + '.' : ''}${runs.length ? ' The written runs of the math are: ' + runs.join(', ') + '.' : ''}`);
+      }
+      return { req, entry: m.list[req.nth ? req.nth - 1 : 0], matches: m.list.length, nth: req.nth || null };
+    });
+    const seen = new Set();
+    for (const sl of slots) {
+      const key = sl.entry.type + (sl.entry.type === 'word' ? sl.entry.n : sl.entry.type === 'run' ? sl.entry.box + ':' + sl.entry.k : sl.entry.k);
+      if (seen.has(key)) throw redoError(`redo: ${nameOf(sl.req)} is listed twice (it is the same place in the text). List each word once.`);
+      seen.add(key);
+    }
+    // runs: per piece of math {pins: {run number: pins}, take: {run number: take}}; every run starts pinned to what the plain drawing used
+    const runsOf = (lay) => (lay.runBoxes || []).map((rs) => { const pins = {}; rs.forEach((r, k) => { if (r.pins) pins[k] = r.pins; }); return { pins, take: {} }; });
+    const state = { pins: first.words.map((w) => (w ? w.pins : null)), retake: {}, retakeMath: {}, runs: runsOf(first) };
+    const idsOf = (lay, e) => (e.type === 'word' ? (lay.words[e.n] ? lay.words[e.n].ids : []) : e.type === 'run' ? ((lay.runBoxes[e.box] || [])[e.k] || { ids: [] }).ids : (lay.mathIds || [])[e.k] || []);
+    let cur = first;
+    const reports = [];
+    for (const sl of slots) {
+      const e = sl.entry;
+      const take = sl.req.take || 1;
+      const base = idsOf(first, e);
+      const seenIds = [base];
+      let accepted = null; // {s, lay, ids}
+      const patchFor = (s) => {
+        if (e.type === 'word') {
+          const pins = state.pins.slice();
+          pins[e.n] = null; // this word is drawn afresh, on its own stream
+          return { pins, retake: Object.assign({}, state.retake, { [e.n]: s }), retakeMath: state.retakeMath, runs: state.runs };
+        }
+        const runs = state.runs.slice();
+        if (e.type === 'run') {
+          const b = runs[e.box];
+          const pins = Object.assign({}, b.pins);
+          delete pins[e.k]; // this run is drawn afresh, on its own stream
+          runs[e.box] = { pins, take: Object.assign({}, b.take, { [e.k]: s }) };
+          return { pins: state.pins, retake: state.retake, retakeMath: state.retakeMath, runs };
+        }
+        runs[e.k] = null; // a whole piece of math redone: none of its runs is pinned
+        return { pins: state.pins, retake: state.retake, retakeMath: Object.assign({}, state.retakeMath, { [e.k]: s }), runs };
+      };
+      let got = 0;
+      for (let s = 1; s <= REDO_TRIES * take && got < take; s++) {
+        const lay = run(patchFor(s));
+        const ids = idsOf(lay, e);
+        if (seenIds.some((q) => sameIds(q, ids))) continue;
+        seenIds.push(ids);
+        got++;
+        accepted = { s, lay, ids };
+      }
+      const report = { type: e.type, word: sl.req.word !== undefined ? sl.req.word : null, math: sl.req.math || null, text: e.type === 'math' ? '$' + e.text + '$' : e.text, box: e.box, nth: sl.nth, take, usedTake: got, matches: sl.matches, ok: got > 0, changed: 0, total: base.length, reason: '' };
+      if (accepted) {
+        report.changed = accepted.ids.reduce((n, id, i) => n + (id === base[i] ? 0 : 1), 0);
+        if (e.type === 'word') {
+          state.pins[e.n] = accepted.lay.words[e.n].pins;
+          state.retake[e.n] = accepted.s;
+        } else if (e.type === 'math') state.retakeMath[e.k] = accepted.s;
+        if (e.type !== 'word') {
+          // the piece of math now draws what the accepted layout drew: keep its other runs (and a run just redone) pinned to that
+          const box = e.type === 'run' ? e.box : e.k;
+          const was = state.runs[box] || { pins: {}, take: {} };
+          const fresh = runsOf(accepted.lay)[box];
+          state.runs[box] = { pins: fresh.pins, take: e.type === 'run' ? Object.assign({}, was.take, { [e.k]: accepted.s }) : {} };
+        }
+        cur = accepted.lay;
+      } else {
+        const few = e.type !== 'math' ? fewExamples(style, e.text) : [];
+        report.reason = few.length ? `only one usable example of ${few.join(' and ')}` : `no other example fits (${REDO_TRIES} streams were tried and all gave the same examples)`;
+      }
+      reports.push(report);
+    }
+    cur.redo = reports;
+    return cur;
   }
 
   // ---- page layout ----------------------------------------------------------------------
@@ -724,6 +952,7 @@
       opts || {}
     );
     if (o.bounce === undefined) o.bounce = 1.5; // a caller that passes the key with nothing in it gets the default
+    if (o.redo && o.redo.length) return redoLayout(style, o.redo, (patch) => layout(style, text, Object.assign({}, o, patch, { redo: null })));
     const rng = G.mulberry32(o.seed);
     // The writer's own line rhythm (word gaps, baseline / size / slant drift), when they have
     // written full lines. The Natural variation slider scales it: 30% (the default) is exactly as
@@ -741,8 +970,17 @@
     const strokesOut = [];
     const wordsOut = [];
     const baselines = [];
+    // opts.inline (mixed.js): boxes of laid-out math. Which line each stroke and word is on, and how far each line's boxes reach up and down
+    // (x-heights), so lines holding tall boxes can be given room once all words are placed
+    const boxes = o.inline || null;
+    const strokeLine = [];
+    const strokeTall = []; // per stroke: it belongs to a word holding a tall box (opts.snapLines looks at its ink)
+    const wordLine = [];
+    const reachUp = [];
+    const reachDown = [];
     let line = 0;
     let x = margin;
+    let lineStart = margin; // where the current line began (a word wider than the line still goes on it, never on an empty line of its own)
     const pickSlope = () => (R ? Math.tan(R.slopeSd * k * G.gaussian(rng)) : (rng() * 2 - 1) * 0.006 * o.messiness);
     let slope = pickSlope();
     let wordOff = 0;
@@ -759,9 +997,12 @@
     // AR(1): next = rho * previous + noise, so drift is smooth along the line instead of jumping
     const ar = (prev, rho, sd) => rho * prev + Math.sqrt(1 - rho * rho) * sd * G.gaussian(rng);
 
+    // opts.hand: a line written by hand does not start exactly under the one before. Its own stream, so the letters do not change.
+    const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
     const newLine = () => {
       line++;
-      x = margin;
+      x = margin + (hrng ? (hrng() * 2 - 1) * 0.35 * xh : 0);
+      lineStart = x;
       slope = pickSlope();
       wordOff = 0;
       liftState = 0;
@@ -779,10 +1020,13 @@
       const words = para.split(/[ \t]+/).filter(Boolean);
       for (const word of words) {
         const pinsForWord = o.pins ? o.pins[wordNo] : null;
+        const takeForWord = o.retake ? o.retake[wordNo] : 0; // redo: this word's take (see redoLayout)
         wordNo++;
-        const w = synthWord(style, word, rng, ctx, pinsForWord);
+        const compound = !!boxes && word.includes(MARK_OPEN);
+        const w = compound ? synthCompound(style, word, rng, ctx, boxes, pinsForWord) : synthWord(style, word, rng, ctx, pinsForWord, takeForWord);
         if (!w) {
           wordsOut.push(null); // keeps the numbering of words, so pins stay lined up
+          wordLine.push(line);
           continue;
         }
         // to pixels, with slant (and, from the writer's rhythm, this word's own size and slant)
@@ -803,15 +1047,19 @@
         // A gap between words has to read as one: clearly wider than the widest gap between two letters inside either word, or
         // "is wrong" reads as one word and "pass ion" as two.
         // (measured between the letters themselves at mid height, as the eye does, not between the slanted ink's outer edges)
-        const inner = innerGap(w.spans) * xh * sc;
-        const leadIn = (w.spans[0][0] + 0.5 * tanW) * xh * sc - b.minX;
-        const tailOut = b.maxX - (w.spans[w.spans.length - 1][1] + 0.5 * tanW) * xh * sc;
-        if (x > margin && lastGap !== null) {
+        const inner = compound || !w.spans.length ? 0 : innerGap(w.spans) * xh * sc; // math inside a word has its own spacing
+        const leadIn = !w.spans.length ? 0 : (w.spans[0][0] + 0.5 * tanW) * xh * sc - b.minX;
+        const tailOut = !w.spans.length ? 0 : b.maxX - (w.spans[w.spans.length - 1][1] + 0.5 * tanW) * xh * sc;
+        if (x > lineStart && lastGap !== null) {
           const need = 1.6 * Math.max(prevInner, inner);
           const seen = lastGap + prevTail + leadIn;
           if (seen < need) x += need - seen;
         }
-        if (x > margin && x + wpx > o.width - margin) newLine();
+        if (x > lineStart && x + wpx > o.width - margin) newLine();
+        if (w.up !== undefined) {
+          reachUp[line] = Math.max(reachUp[line] || 0, w.up * sc);
+          reachDown[line] = Math.max(reachDown[line] || 0, w.down * sc);
+        }
         if (R) wordOff = ar(wordOff / xh, R.baseRho, R.baseSd * k) * xh;
         else wordOff = wordOff * 0.7 + (rng() * 2 - 1) * 0.035 * xh * o.messiness;
         // opts.bounce: a small up and down, on top of the writer's own drift: a slow wave along the line, each word a little above or
@@ -831,20 +1079,27 @@
             p.x += dx;
           }
           strokesOut.push(s);
+          strokeLine.push(line);
+          strokeTall.push(compound && w.up !== undefined && (w.up * sc > 1.9 || w.down * sc > 0.9));
         }
+        wordLine.push(line);
         // where each letter ended up on the page, so a tap can be traced back to the example that drew it
         wordsOut.push({
-          text: word,
+          text: boxes ? word.replace(/\uE000(\d+)\uE001/g, (_, n) => '$' + (boxes[Number(n)] ? boxes[Number(n)].tex : '') + '$') : word,
           choices: w.choices.map((c) => c.unit),
           ids: w.choices.map((c) => c.unit.id),
+          pins: w.pins, // the same examples as ids, but one per character (a plain word) or per part (a word with math): what `pins` takes
+          compound,
           spans: w.spans.map(([lo, hi]) => [(lo + 0.5 * tanW) * xh * sc + dx, (hi + 0.5 * tanW) * xh * sc + dx]),
           top: base - 2.7 * xh * sc,
           bottom: base + 1.3 * xh * sc,
         });
         // a gap is never tiny (it would read as one word), and a little wider after . , ! ? ; :
         const floor = /[.,!?;:]$/.test(word) ? 0.4 : 0.28;
-        // and never wider than the writer's usual gap and one spread more (an unlucky draw left holes in a line)
-        const gap = R ? Math.min(R.gapMean + R.gapSd * Math.max(1, k), Math.max(floor, R.gapMean + R.gapSd * k * G.gaussian(rng))) * xh * o.wordSpacing : spaceW * (0.85 + 0.3 * rng());
+        // and never wider than the writer's usual gap and one spread more (an unlucky draw left holes in a line), nor narrower than it
+        // less one and a half (a draw of 0.6 x-heights ran "even realize" together though it was wider than the gaps inside both)
+        const spread = R ? R.gapSd * Math.max(1, k) : 0;
+        const gap = R ? Math.min(R.gapMean + spread, Math.max(floor, R.gapMean - 1.5 * spread, R.gapMean + R.gapSd * k * G.gaussian(rng))) * xh * o.wordSpacing : spaceW * (0.85 + 0.3 * rng());
         x += wpx + gap;
         lastGap = gap;
         prevInner = inner;
@@ -852,11 +1107,97 @@
       }
     });
 
-    const height = baselines[baselines.length - 1] + 1.5 * xh + margin * 0.5;
-    return { width: o.width, height, strokes: strokesOut, words: wordsOut, missing: Array.from(ctx.missing), substituted: Array.from(ctx.substituted), baselines, xh, lineHeightPx: lineH };
+    let height = baselines[baselines.length - 1] + 1.5 * xh + margin * 0.5;
+    // Lines with tall boxes (a fraction, an integral with limits) get room so they do not touch the lines around them. A line with
+    // nothing beyond the usual reach (ascenders up to 1.9 x-heights, descenders down to 0.9) gets none, so plain text is unchanged.
+    const NORMAL_UP = 1.9;
+    const NORMAL_DOWN = 0.9;
+    const GAP = 0.35;
+    let lineInk = null;
+    if (reachUp.length || reachDown.length) {
+      const shift = [];
+      let total = 0;
+      // opts.snapLines: how far (px) tall ink on line i-1 or i overlaps the neighbouring line's ink in the same columns
+      const snapOverlap = (i) => {
+        if (!o.snapLines) return 0;
+        const ext = (ln, tallOnly) => {
+          const out = [];
+          strokesOut.forEach((st, k) => {
+            if (strokeLine[k] !== ln || (tallOnly && !strokeTall[k])) return;
+            let x0 = Infinity;
+            let x1 = -Infinity;
+            let y0 = Infinity;
+            let y1 = -Infinity;
+            for (const p of st.pts) {
+              if (p.x < x0) x0 = p.x;
+              if (p.x > x1) x1 = p.x;
+              if (p.y < y0) y0 = p.y;
+              if (p.y > y1) y1 = p.y;
+            }
+            out.push({ x0, x1, y0, y1 });
+          });
+          return out;
+        };
+        const mar = 0.1 * xh;
+        let worst = -Infinity;
+        const pass = (tall, other, down) => {
+          for (const t of tall) for (const q of other) {
+            if (q.x1 < t.x0 - mar || q.x0 > t.x1 + mar) continue;
+            worst = Math.max(worst, down ? t.y1 - q.y0 : q.y1 - t.y0);
+          }
+        };
+        pass(ext(i - 1, true), ext(i, false), true); // a tall piece reaching down over the next line's ink
+        pass(ext(i, true), ext(i - 1, false), false); // a tall piece reaching up into the line above's ink
+        return worst;
+      };
+      for (let i = 0; i < baselines.length; i++) {
+        const tallUp = (reachUp[i] || 0) > NORMAL_UP;
+        const tallDownAbove = i > 0 && (reachDown[i - 1] || 0) > NORMAL_DOWN;
+        // opts.snapLines (the caller writes on ruled lines): the room is a whole number of line heights, so every line stays on a
+        // rule, and it is given only where the ink really collides: with the lines exactly one line height apart, a tall piece
+        // (its own strokes) may overlap the other line's ink within its columns (+-0.1 x-heights) by at most 0.15 x-heights (about 1.4 pt: a brush of ink is not a collision); with
+        // more than that whole line heights are skipped, with less there is no room at all (a fraction just pokes under the rule).
+        // The first line moves nothing.
+        if (i === 0) total += tallUp && !o.snapLines ? Math.max(0, reachUp[0] - 1.7) * xh : 0;
+        else if (o.snapLines) {
+          const hit = snapOverlap(i);
+          if (hit > 0.15 * xh) total += Math.ceil((hit - 0.15 * xh) / lineH - 1e-6) * lineH;
+        } else if (tallUp || tallDownAbove) {
+          const need = Math.max(reachDown[i - 1] || 0, NORMAL_DOWN) + Math.max(reachUp[i] || 0, NORMAL_UP) + GAP;
+          total += Math.max(0, need * xh - lineH);
+        }
+        shift.push(total);
+      }
+      strokesOut.forEach((s, i) => {
+        const d = shift[strokeLine[i]];
+        if (d) for (const p of s.pts) p.y += d;
+      });
+      wordsOut.forEach((wd, i) => {
+        const d = shift[wordLine[i]];
+        if (wd && d) {
+          wd.top += d;
+          wd.bottom += d;
+        }
+      });
+      baselines.forEach((b, i) => (baselines[i] = b + shift[i]));
+      const last = baselines.length - 1;
+      height += shift[last] + Math.max(0, (reachDown[last] || 0) - 1.3) * xh;
+      // what each line really covers (px), and whether it holds something tall: for a caller (or a test) checking lines do not touch
+      lineInk = baselines.map((_, i) => ({ top: Infinity, bottom: -Infinity, tall: (reachUp[i] || 0) > NORMAL_UP || (reachDown[i] || 0) > NORMAL_DOWN }));
+      strokesOut.forEach((s, i) => {
+        const L = lineInk[strokeLine[i]];
+        for (const p of s.pts) {
+          if (p.y < L.top) L.top = p.y;
+          if (p.y > L.bottom) L.bottom = p.y;
+        }
+      });
+    }
+    const result = { width: o.width, height, strokes: strokesOut, words: wordsOut, missing: Array.from(ctx.missing), substituted: Array.from(ctx.substituted), baselines, xh, lineHeightPx: lineH };
+    if (lineInk) result.lineInk = lineInk;
+    return result;
   }
 
-  const api = { layout, synthWord, chooseUnits, assemble, deform, checkText, glyphUnit, cutReturnStroke, accentStrokes };
+  const api = { layout, redoLayout, MARK_OPEN, MARK_CLOSE, synthWord, chooseUnits, assemble, deform, checkText, glyphUnit, cutReturnStroke, accentStrokes };
   root.HW = root.HW || {};
   root.HW.synth = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

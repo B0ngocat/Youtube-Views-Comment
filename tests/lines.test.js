@@ -185,6 +185,20 @@ test('sizeDrift scales how much the size changes from word to word; 0 keeps ever
   assert.ok(spread(0.35) < spread(1) * 0.6, `damped ${spread(0.35).toFixed(3)} against ${spread(1).toFixed(3)}`);
 });
 
+test('a word gap is never much narrower than the writer\'s usual gap, however the draw falls', () => {
+  const st = styleWithLines({ baseSd: 0.1, sizeSd: 0.1, gap: 1.1, gapSd: 0.22 }, 10);
+  st.rhythm = Object.assign({}, st.rhythm, { gapMean: 1.6, gapSd: 0.6 }); // a wide spread: without the floor some draws come out near 0.3
+  const R = st.rhythm;
+  let low = Infinity;
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const lay = Y.layout(st, 'the quick brown fox jumps over the lazy dog pack my box with five dozen liquor jugs', { xh: 34, width: 9000, seed, bounce: 0, wordReuse: 0 });
+    const ws = lay.words.filter(Boolean);
+    for (let i = 1; i < ws.length; i++) low = Math.min(low, ws[i].spans[0][0] - ws[i - 1].spans[ws[i - 1].spans.length - 1][1]);
+  }
+  // spans are the letters at mid height, a little inside the ink, so the span gap is at least the ink gap less a few pixels
+  assert.ok(low >= (R.gapMean - 1.5 * R.gapSd) * 34 - 6, `narrowest gap ${(low / 34).toFixed(2)} x-heights, floor ${(R.gapMean - 1.5 * R.gapSd).toFixed(2)}`);
+});
+
 test('a gap between words is always clearly wider than the widest gap between letters inside the words next to it, and never a hole', () => {
   const st = styleWithLines({ baseSd: 0.1, sizeSd: 0.1, gap: 1.1, gapSd: 0.22 }, 10);
   st.clearance = { median: 0.9, sd: 0 }; // a writer who spaces letters out: gaps inside words nearly as wide as between them

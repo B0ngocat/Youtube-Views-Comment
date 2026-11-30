@@ -69,7 +69,7 @@ As a web address instead of a program (add to the command above)
 
 Tools
   handwriting_status   is the handwriting loaded, which characters have no sample
-  write_text           {text, kind: "text"|"math", width_pt, letter_height_pt, ink, seed, format, include_base64}
+  write_text           {text, kind: "text"|"math"|"mixed" (words with $math$ inside, one answer), width_pt, letter_height_pt, ink, seed, format, include_base64}
                        format "png" (default): a PNG as MCP image content (include_base64 also gives it as text)
                        format "svg": the SVG markup itself as text, transparent, sized in points
                        format "both": both. Start with --format svg to make SVG the default.
@@ -78,6 +78,10 @@ Tools
                        fill_pdf also takes notability: true (and pen_width): it then saves a Notability note
                        (<name>-filled.note) whose pages are the worksheet and whose answers are editable pen
                        strokes. Tell the person to open it from Files with Share, then Notability.
+                       fill_pdf also takes marks: [{page, type: circle|tick|cross|underline|strike|box|arrow|line, text: "B)" (printed text,
+                       optional nth) or x, y, width, height (points from the top-left) or x1, y1, x2, y2 (arrow, line), seed,
+                       letter_height_pt}]: hand-drawn pen marks in the same pen; answers may then be left out. inspect_pdf lists
+                       checkbox-like squares as "box x= y= w= h=".
   write_text with format "note" makes a one page Notability note of text (editable pen strokes).
 
 Characters with no sample: write_text, write_batch and fill_pdf check every character before drawing. One the person never
@@ -88,9 +92,18 @@ Letters and digits can never be faked. handwriting_status {check: "<text>"} chec
 
 seed (write_text, write_batch, each fill_pdf answer): a whole number from 0 (a fill_pdf answer with none gets its own from where it sits, the report says so; write_text defaults to 1); the same seed is the same writing, another is
 another take. For digits it picks another of the person's clean examples: re-roll one bad digit by changing that answer's seed.
+redo (write_text, each write_batch item, each fill_pdf answer): [{word: "9.81", nth, take}] draws only that word again (another example of its letters; take 1 is another drawing, take 2 yet another) and keeps every other word's letters as they were. In kind mixed a piece of math is one word (its TeX, or math: 2); In kind math, word is a written run as it appears in the TeX ("9.81" in F = 9.81 \\times 4.5); in kind mixed {math: 1, word: "9.81"} redoes a run inside that piece.
+Own size and pen: letter_height_pt and pen_pt (points; the pen does not thin with smaller letters) on every call, or --letter-pt / --pen-pt when the server starts. Worked math: one row per step with \\\\ and & before each = (f(x) &= ... \\\\ &= ...); rows are placed by hand (hand: false for ruler straight). Compare with a page the person wrote: show the working, not answer-key notes.
 fill_pdf preview: "digits" | "all": a small picture of each answer's ink (5 to 10 KB) to check digits without rendering pages.
 Math TeX: only commands listed by handwriting_status {math_help: true} work (\\Rightarrow \\implies \\iff \\in \\cup \\bar{x} \\vec{v} y' ...);
 others are refused with suggestions, never written out as words.
+
+fill_pdf placing: an answer can give after_text (printed text such as "3.", optional nth) and place ("line" | "right" | "below" | "auto") instead of
+x and y/line_y: it goes on the printed ruled line after that text, or in the blank space right of or below it (anything you also give wins; a text
+not printed on the page, or place "line" with no line, stops the call; the report says what was resolved). An answer on a printed rule with more
+evenly spaced rules under it (10 to 60 pt) is written on each rule in turn; line_spacing_pt gives the spacing for lined paper the PDF does not draw,
+follow_lines: false turns it off. WARNING lines say when the writing covers printed text or another answer or leaves the page. inspect_pdf adds
+what each line follows (after "Name:") and its place in a run of rules (line 2 of 4, 18 pt apart).
 
 fill_pdf fitting: too long for a box means wrap onto more lines, then grow the box downward (max_height; default stops above the
 nearest printed text; grow: false forbids it), and only then shrink, never below min_size_ratio (default 0.8) of the size asked
@@ -98,7 +111,7 @@ for. The report says per answer: fits as it is / WRAPPED / box GROWN / SHRUNK / 
 instead of handing in answers at visibly different sizes.
 
 Big pages and picture pages: letter_height_pt defaults to 9.5 (right for letter/A4). On a slide-sized page (1920 or 2560 pt wide,
-a Canva export) set it to about 60% of the printed x-height, around 14 to 16 pt on a 2560 pt page; fill_pdf warns when you do not.
+a Canva export) scale it with the page, around 16 pt on a 2560 pt page, and compare an x with the print; fill_pdf warns when you do not.
 inspect_pdf saying NO TEXT means the page is a picture: render it, look at it, put each answer inside its answer field under its
 question, and check the filled page by eye (the box cannot be stopped from growing over printed text there).
 

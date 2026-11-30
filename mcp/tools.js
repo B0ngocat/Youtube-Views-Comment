@@ -17,9 +17,13 @@ const R = require('../src/render');
 const Sheet = require('../src/sheet');
 const Y = require('../src/synth');
 const Math2 = require('../src/math');
+const Mixed = require('../src/mixed');
 const { renderPng } = require('./raster');
 const { isSealed, unseal } = require('./sealed');
 const Notability = require('../src/notability');
+const Marks = require('../src/marks');
+const Anchors = require('./anchors');
+const Placing = require('./placing');
 const PDF = !globalThis.__HW_NO_PDF__;
 const pdfLib = () => require('../vendor/pdf-lib.min.js');
 const inspectPdf = (bytes, o) => require('./pdfinfo').inspect(bytes, o);
@@ -120,6 +124,62 @@ function createTools(config) {
     if (!Number.isInteger(n) || n < 0 || n > 2147483647) throw new Error(`${where ? where + ': ' : ''}seed must be a whole number from 0 to 2147483647, not ${JSON.stringify(v)}.`);
     return { seed: n, given: true };
   }
+  // ---- redo: draw one word again (write_text, write_batch items, fill_pdf answers) -----------------------------------
+  const REDO_SCHEMA = {
+    type: 'array',
+    maxItems: 20,
+    description: 'Draw one word again and keep every other word exactly as it was (same examples of every letter; positions may shift a little because the redone word has another width). For when ONE word or number came out badly and a new seed would redraw, and perhaps spoil, the rest. Each entry: {word, nth, take}. word: a word of the text as typed (split on spaces); the whole token is matched first, then ignoring punctuation round it, so "9.81" finds "9.81," and "(9.81)". nth: which match, from 1 in reading order (default 1; with more matches and no nth the first is used and the report says "first of N"). take: whole number from 1 (default 1): take 1 is another drawing than the plain one, take 2 yet another; the same call always gives the same picture. A word that is not in the text stops that answer before anything is drawn and lists the words. In kind mixed a piece of math is one word: word is its TeX (the text between the dollar signs) or give math: 2 for the second piece; with math: 2 AND word: "9.81" it redoes that written run inside the second piece. In kind math word is a written run as it appears in the TeX (digits with their decimal point, or a run of letters: "9.81" in F = 9.81 \\times 4.5); nth counts matching runs in order; every other run keeps its examples.',
+    items: { type: 'object', properties: { word: { type: 'string' }, nth: { type: 'integer' }, take: { type: 'integer' }, math: { type: 'integer', description: 'kind mixed only: the piece of math to redo, counted from 1, instead of word.' } } },
+  };
+  /** Checks a redo argument and returns the list the engine takes (see synth.redoLayout). Throws before anything is drawn. */
+  function redoOf(v, where, kind) {
+    if (v === undefined || v === null) return undefined;
+    const at = where ? where + ': ' : '';
+    if (!Array.isArray(v)) throw new Error(`${at}redo must be a list like [{"word": "9.81", "take": 2}].`);
+    if (!v.length) return undefined;
+    if (v.length > 20) throw new Error(`${at}at most 20 redo entries.`);
+    const whole = (x, name, i, min) => {
+      const n = typeof x === 'string' && /^\d+$/.test(x.trim()) ? Number(x) : x;
+      if (!Number.isInteger(n) || n < min || n > 1000) throw new Error(`${at}redo ${i + 1}: ${name} must be a whole number from ${min}, not ${JSON.stringify(x)}.`);
+      return n;
+    };
+    return v.map((r, i) => {
+      if (!r || typeof r !== 'object') throw new Error(`${at}redo ${i + 1} must be an object like {"word": "9.81", "take": 2}.`);
+      const out = {};
+      const hasMath = r.math !== undefined && r.math !== null && r.math !== '';
+      if (hasMath) {
+        if (kind !== 'mixed') throw new Error(`${at}redo ${i + 1}: math is only for kind mixed (pieces of math inside words).`);
+        out.math = whole(r.math, 'math', i, 1);
+        if (typeof r.word === 'string' && r.word.trim()) out.word = r.word.trim(); // with math: a written run inside that piece
+      } else if (typeof r.word !== 'string' || !r.word.trim()) throw new Error(`${at}redo ${i + 1}: word is required (${kind === 'math' ? 'a written run as it appears in the TeX, such as "9.81"' : 'a word of the text as typed'})${kind === 'mixed' ? ', or math: 2 for the second piece of math' : ''}.`);
+      else out.word = r.word.trim();
+      if (r.nth !== undefined && r.nth !== null && r.nth !== '') out.nth = whole(r.nth, 'nth', i, 1);
+      out.take = r.take === undefined || r.take === null || r.take === '' ? 1 : whole(r.take, 'take', i, 1);
+      return out;
+    });
+  }
+  /** One report line per redo entry the layout carried out. */
+  function redoLines(placed) {
+    return (placed.redo || []).map((r) => {
+      const name = r.type === 'math' ? `math "${r.text}"` : `"${r.word}"`;
+      const bits = [`take ${r.take}`];
+      if (r.type === 'run' && r.math) bits.unshift(`in math piece ${r.math}`);
+      if (r.nth) bits.unshift(`nth ${r.nth}`);
+      else if (r.matches > 1) bits.push(`first of ${r.matches}`);
+      if (!r.ok) return `redo ${name} (${bits.join(', ')}): could not change "${r.text}": ${r.reason}; it is drawn as it is without redo.`;
+      const short = r.usedTake < r.take ? `only ${r.usedTake} different drawing${r.usedTake === 1 ? '' : 's'} exist${r.usedTake === 1 ? 's' : ''}, so this is take ${r.usedTake}: ` : '';
+      return `redo ${name} (${bits.join(', ')}): ${short}${r.changed} of ${r.total} characters changed.`;
+    });
+  }
+  /** Sheet.layoutBox, with a word that is not in the text reported by answer (nothing has been drawn at that point). */
+  function layoutWithRedo(where, style, box, look) {
+    try {
+      return Sheet.layoutBox(style, box, look);
+    } catch (e) {
+      if (e.redo) throw new Error(`${where}: ${e.message}`);
+      throw e;
+    }
+  }
   const lookFrom = (a) => ({
     messiness: clampNum(a.messiness, 0, 1, LOOK.messiness),
     variation: clampNum(a.variation, 0, 1, LOOK.variation),
@@ -128,7 +188,14 @@ function createTools(config) {
     wordReuse: clampNum(a.word_reuse, 0, 1, LOOK.wordReuse),
     slantDelta: LOOK.slantDelta,
     wordSpacing: LOOK.wordSpacing,
+    hand: a.hand !== false, // rows of math placed by hand: each starts (or lines up at its &) a little off and leans a little
   });
+  // The person's own letter height and pen width, when the server was told them (--letter-pt / --pen-pt, HANDWRITING_LETTER_PT /
+  // HANDWRITING_PEN_PT): every call then uses them unless it says otherwise. The pen is in points and does not shrink with the
+  // letters: a person who writes small does not use a thinner pen, and neither does an answer squeezed into its box.
+  const XH0 = clampNum(config.letterPt, 4, 40, Sheet.DEFAULT_XH_PT);
+  const PEN0 = clampNum(config.penPt, 0.2, 5, Sheet.PEN_PER_XH * Sheet.DEFAULT_XH_PT);
+  const penLook = (a) => ({ penPt: clampNum(a.pen_pt, 0.2, 5, PEN0) });
   // An em dash in a piece of writing is refused: it is the first thing that makes a fill read as machine text, and some assignments ban it outright.
   const EM_DASH = /\u2014/;
   function banEmDash(txt, where) {
@@ -206,7 +273,9 @@ function createTools(config) {
   }
 
   /** The characters of a plain text with no sample (see Y.checkText), or [] for math (found by laying it out). */
-  const checkPlain = (style, a, kind) => (kind === 'math' ? { missing: [], substituted: [], composed: [] } : Y.checkText(style, a.text, { fallback: fallbackOn(a) }));
+  const checkPlain = (style, a, kind) => (kind === 'math' ? { missing: [], substituted: [], composed: [] } : Y.checkText(style, kind === 'mixed' ? Mixed.plainText(a.text) : a.text, { fallback: fallbackOn(a) })); // mixed: the words only; the math is found by laying it out
+
+  const kindOf = (a) => (a.kind === 'math' ? 'math' : a.kind === 'mixed' ? 'mixed' : 'text');
 
   /** The missing characters of a math layout, with the words they are in. */
   const mathMissing = (txt, placed) => placed.missing.map((ch) => ({ ch, code: 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'), words: wordsWith(txt, ch), standIn: false }));
@@ -228,14 +297,15 @@ function createTools(config) {
     banEmDash(a.text, '');
     const { style } = await load();
     const format = formatOf(a);
-    const kind = a.kind === 'math' ? 'math' : 'text';
+    const kind = kindOf(a);
     // a Notability page is 537.6 units wide (a 612 pt page) with 512 drawable: the text has to fit in about 460 of those units
-    const box = { page: 0, x: 0, y: 0, w: clampNum(a.width_pt, 40, 1200, format === 'note' ? 520 : 400), h: 1e4, text: a.text, kind, xhPt: clampNum(a.letter_height_pt, 4, 40, Sheet.DEFAULT_XH_PT), seed: seedOf(a.seed).seed, auto: false };
+    const box = { page: 0, x: 0, y: 0, w: clampNum(a.width_pt, 40, 1200, format === 'note' ? 520 : 400), h: 1e4, text: a.text, kind, xhPt: clampNum(a.letter_height_pt, 4, 40, XH0), seed: seedOf(a.seed).seed, auto: false };
+    if (a.redo !== undefined) box.redo = redoOf(a.redo, '', kind);
     const chk = checkPlain(style, a, kind);
     if (chk.missing.length) return { a, format, chk, missing: chk.missing };
     const placed = Sheet.layoutBox(style, box, Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a) }));
-    const missing = kind === 'math' ? mathMissing(a.text, placed) : placed.missing.map((ch) => ({ ch, code: 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'), words: wordsWith(a.text, ch), standIn: false }));
-    return { a, format, chk, placed, missing, unknown: kind === 'math' ? placed.unknown : [] };
+    const missing = kind !== 'text' ? mathMissing(a.text, placed) : placed.missing.map((ch) => ({ ch, code: 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'), words: wordsWith(a.text, ch), standIn: false }));
+    return { a, format, chk, placed, missing, unknown: kind !== 'text' ? placed.unknown : [] };
   }
 
   async function renderOne(a, prepared) {
@@ -247,7 +317,7 @@ function createTools(config) {
     const base = safeName(a.text.slice(0, 24)) + '-' + Date.now().toString(36) + (counter++).toString(36);
     const pt = (v) => Math.round(v * placed.K * 100) / 100;
     // the SVG is sized in points, so it comes out at the letter height that was asked for when it is placed at its own size
-    const svg = R.toSVG(placed.layout, { ink, pen: 1, constant: true, paper: 'none' }).replace(/ width="[^"]*" height="[^"]*"/, ` width="${pt(placed.layout.width)}pt" height="${pt(Math.ceil(placed.layout.height))}pt"`);
+    const svg = R.toSVG(placed.layout, { ink, pen: Sheet.penFor(placed, penLook(a)), constant: true, paper: 'none' }).replace(/ width="[^"]*" height="[^"]*"/, ` width="${pt(placed.layout.width)}pt" height="${pt(Math.ceil(placed.layout.height))}pt"`);
     const svgPath = outPath(base + '.svg');
     fs.writeFileSync(svgPath, svg);
     let png = null;
@@ -261,7 +331,7 @@ function createTools(config) {
       fs.writeFileSync(notePath, note);
     }
     if (format === 'png' || format === 'both') {
-      const d = R.layoutToPath(placed.layout, 1, true);
+      const d = R.layoutToPath(placed.layout, Sheet.penFor(placed, penLook(a)), true);
       const rgb = Sheet.hexToRgb(ink).map((v) => Math.round(v * 255));
       png = renderPng(d, placed.layout.width, Math.ceil(placed.layout.height), placed.K * 4, rgb).png; // 4 pixels per point
       pngPath = outPath(base + '.png');
@@ -271,6 +341,7 @@ function createTools(config) {
     const notes = [`Written at letter height ${placed.xhPt} pt, ${drawn ? Math.round(drawn[1]) : Math.round(placed.layout.width * placed.K)} x ${drawn ? Math.round(drawn[2]) : Math.round(placed.layout.height * placed.K)} pt. SVG: ${svgPath}${pngPath ? '  PNG: ' + pngPath : ''}${notePath ? '  Notability note: ' + notePath : ''}`];
     if (seedOf(a.seed).given) notes[0] += `  Seed ${seedOf(a.seed).seed}.`;
     notes.push(...drawnNotes(chk, placed));
+    notes.push(...redoLines(placed));
     notes.push(...digitNotes((await load()).style, a.text));
     return { svg, format, b64: png && png.toString('base64'), note: note && { path: notePath, b64: Buffer.from(note).toString('base64') }, notes: notes.join('\n') };
   }
@@ -322,14 +393,164 @@ function createTools(config) {
     const r1 = (v) => (Math.round(v * 10) / 10).toString();
     const bits = [`${label}: written at ${placed.xhPt.toFixed(1)} pt${seed === null || seed === undefined ? '' : typeof seed === 'string' ? ' (' + seed + ')' : ' (seed ' + seed + ')'}`];
     if (placed.wrapped) bits.push(`WRAPPED onto ${placed.lines} lines`);
-    const stop = box.blocker && box.growTo > box.h - 0.01 ? ` (it may not grow into the printed text "${box.blocker.text.slice(0, 40)}" at y = ${r1(box.blocker.y)})` : '';
+    const stop = box.blocker && box.growTo > box.h - 0.01 ? (box.blocker.rule ? ` (it may not grow past the printed line at y = ${r1(box.blocker.y)})` : ` (it may not grow into the printed text "${box.blocker.text.slice(0, 40)}" at y = ${r1(box.blocker.y)})`) : '';
     if (placed.grown) bits.push(`box GROWN downward from ${r1(placed.grown.from)} to ${r1(placed.grown.to)} pt (it now ends at y = ${r1(box.y + placed.grown.to)})${placed.grown.to >= box.growTo - 1 ? stop : ''}`);
-    if (placed.shrunk) bits.push(`SHRUNK from ${r1(placed.shrunk.from)} to ${r1(placed.shrunk.to)} pt (${Math.round((100 * placed.shrunk.to) / placed.shrunk.from)}% of the size asked for) because wrapping${box.growTo > box.h ? ' and growing' : ''} was not enough${stop}`);
+    if (placed.shrunk && placed.pitch && Math.abs(placed.shrunk.to - placed.pitch.to) < 0.05) bits.push(`SHRUNK from ${r1(placed.shrunk.from)} to ${r1(placed.shrunk.to)} pt (${Math.round((100 * placed.shrunk.to) / placed.shrunk.from)}% of the size asked for) because the printed lines are only ${r1(placed.pitch.step)} pt apart`);
+    else if (placed.shrunk) bits.push(`SHRUNK from ${r1(placed.shrunk.from)} to ${r1(placed.shrunk.to)} pt (${Math.round((100 * placed.shrunk.to) / placed.shrunk.from)}% of the size asked for) because wrapping${box.growTo > box.h ? ' and growing' : ''} was not enough${stop}`);
     if (placed.overflow) {
       const need = Math.ceil(placed.bottom - placed.h);
       bits.push(placed.tooWide ? 'DOES NOT FIT: a word is wider than the box. Make the box wider, shorten the text, or lower min_size_ratio' : `DOES NOT FIT: it needs about ${need} pt more height than the box may have${stop}. Make the box taller (height, max_height), shorten the text, or lower min_size_ratio`);
     } else if (!placed.wrapped && !placed.grown && !placed.shrunk) bits.push('fits as it is');
     return [bits.join('; '), ...extra.map((x) => '    ' + x)].join('\n');
+  }
+
+  // ---- pen marks (fill_pdf `marks`) ---------------------------------------------------------------
+  const MARK_WORD = { circle: 'round', box: 'round', underline: 'under', strike: 'through', tick: 'on', cross: 'on' };
+  const r1m = (v) => (Math.round(v * 10) / 10).toFixed(1);
+
+  /** Checks each mark, finds its target, draws it, pushes {box, placed} onto items and returns one report line per mark. Throws before anything is drawn if one is wrong. */
+  async function marksFor(a, bytes, sizes, items, known) {
+    const list = Array.isArray(a.marks) ? a.marks : [];
+    if (!list.length) return [];
+    let inspected = known || null; // fill_pdf has already read the page text once: reuse it
+    const made = [];
+    for (let i = 0; i < list.length; i++) {
+      const mk = list[i] || {};
+      const where = `mark ${i + 1}`;
+      if (!Marks.TYPES.includes(mk.type)) throw new Error(`${where}: type ${JSON.stringify(mk.type)} is not one of ${Marks.TYPES.join(', ')}.`);
+      const page = Math.round(Number(mk.page)) - 1;
+      if (!(page >= 0 && page < sizes.length)) throw new Error(`${where}: page ${mk.page} does not exist (the PDF has ${sizes.length}).`);
+      const sz = sizes[page];
+      const num = (k) => Number.isFinite(Number(mk[k])) && mk[k] !== null && mk[k] !== undefined && mk[k] !== '';
+      const xh = mk.letter_height_pt ? clampNum(mk.letter_height_pt, 4, 40, XH0) : XH0;
+      const inPage = (x, y, w, h) => x >= -1 && y >= -1 && x + w <= sz.w + 1 && y + h <= sz.h + 1;
+      let geo;
+      let target;
+      let seedAt;
+      if (mk.type === 'arrow' || mk.type === 'line') {
+        for (const k of ['x1', 'y1', 'x2', 'y2']) if (!num(k)) throw new Error(`${where}: the ${mk.type} needs x1, y1, x2 and y2 (points from the top-left of the page); ${k} is missing.`);
+        const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((k) => Number(mk[k]));
+        if (!inPage(x1, y1, 0, 0) || !inPage(x2, y2, 0, 0)) throw new Error(`${where}: the ${mk.type} from (${x1}, ${y1}) to (${x2}, ${y2}) is outside page ${page + 1}, which is ${sz.w} x ${sz.h} pt.`);
+        if (Math.hypot(x2 - x1, y2 - y1) < 1) throw new Error(`${where}: the ${mk.type} starts and ends at the same point.`);
+        geo = { type: mk.type, x1, y1, x2, y2 };
+        target = `${mk.type} from (${r1m(x1)}, ${r1m(y1)}) to (${r1m(x2)}, ${r1m(y2)})`;
+        seedAt = [x1 + x2, y1 + y2];
+      } else {
+        let rect;
+        let how = '';
+        let mid;
+        if (typeof mk.text === 'string' && mk.text.trim()) {
+          if (!inspected) {
+            try {
+              inspected = await inspectPdf(bytes, { minRule: 36 });
+            } catch {
+              throw new Error(`${where}: cannot read the printed text of this PDF to find ${JSON.stringify(mk.text)}; aim the mark with x, y, width and height instead.`);
+            }
+          }
+          const hit = Anchors.findText(inspected, { page: page + 1, text: mk.text, nth: mk.nth });
+          if (!hit) {
+            const near = Anchors.closestLines(inspected, page + 1, mk.text, 5);
+            throw new Error(`${where}: the text ${JSON.stringify(mk.text)} is not printed on page ${page + 1}. ${near.length ? 'The closest printed lines on that page are:\n' + near.map((l) => `  "${l.slice(0, 90)}"`).join('\n') : 'There is no printed text on that page.'}\nCheck the spelling against inspect_pdf, or aim the mark with x, y, width and height.`);
+          }
+          if (!hit.rect) throw new Error(`${where}: nth is ${hit.nth} but ${JSON.stringify(mk.text)} is printed only ${hit.matches} time${hit.matches === 1 ? '' : 's'} on page ${page + 1}.`);
+          rect = Object.assign({}, hit.rect);
+          if (mk.type === 'strike') mid = 0.64; // printed text sits on its baseline: the middle of its letters is lower than the middle of the font's box
+          if (hit.matches > 1) how = mk.nth === undefined || mk.nth === null ? ` (first of ${hit.matches} matches)` : ` (match ${hit.nth} of ${hit.matches})`;
+          target = `${mk.type} ${MARK_WORD[mk.type]} ${JSON.stringify(mk.text)}`;
+        } else {
+          for (const k of ['x', 'y']) if (!num(k)) throw new Error(`${where}: aim a ${mk.type} with text (printed text on the page) or with a rectangle: x, y, width, height. ${k} is missing.`);
+          const small = mk.type === 'tick' || mk.type === 'cross';
+          if (!(num('width') && num('height')) && !small) throw new Error(`${where}: the ${mk.type} needs width and height (the rectangle it goes ${MARK_WORD[mk.type]}), or text to find on the page.`);
+          const side = Marks.defaultSquare(xh);
+          rect = { page: page + 1, x: Number(mk.x), y: Number(mk.y), w: num('width') ? Number(mk.width) : side, h: num('height') ? Number(mk.height) : side };
+          if (!(rect.w > 0 && rect.h > 0)) throw new Error(`${where}: width and height must be above 0.`);
+          target = `${mk.type} ${MARK_WORD[mk.type]} the rectangle`;
+        }
+        if (!inPage(rect.x, rect.y, rect.w, rect.h)) throw new Error(`${where}: the rectangle (x ${r1m(rect.x)}, y ${r1m(rect.y)}, ${r1m(rect.w)} x ${r1m(rect.h)}) is outside page ${page + 1}, which is ${sz.w} x ${sz.h} pt.`);
+        geo = { type: mk.type, x: rect.x, y: rect.y, w: rect.w, h: rect.h, mid };
+        seedAt = [rect.x + rect.w / 2, rect.y + rect.h / 2];
+        target += ` at x ${r1m(rect.x)}, y ${r1m(rect.y)}, ${r1m(rect.w)} x ${r1m(rect.h)} pt${how}`;
+      }
+      const given = mk.seed !== undefined && mk.seed !== null && mk.seed !== '';
+      const seed = given ? seedOf(mk.seed, where).seed : placeSeed(page, seedAt[0], seedAt[1], 'mark ' + mk.type);
+      made.push({ page, xh, geo, seed, line: `${where} (page ${page + 1}): ${target}${given ? ` (seed ${seed})` : ''}` });
+    }
+    // every mark is valid: now draw them
+    return made.map((m) => {
+      items.push(Marks.toPlaced(Marks.draw(m.geo, { xh: m.xh, seed: m.seed }), { xh: m.xh, page: m.page }));
+      return m.line;
+    });
+  }
+
+  // ---- placing answers (fill_pdf after_text, ruled lines, warnings) -----------------------------------
+  const given = (v) => v !== undefined && v !== null && v !== '';
+
+  /**
+   * Where one answer goes: its box position and size, from x / y / line_y / width / height as given, or from the printed text
+   * `after_text` (anything given explicitly wins over what was found), and the ruled lines it follows. Throws before anything is drawn.
+   * printed: the inspect data (or null), size: {w, h} of the page, page: from 0.
+   */
+  function placeFor(ans, where, printed, size, page) {
+    const num = (v) => given(v) && Number.isFinite(Number(v));
+    const xhPt = ans.letter_height_pt ? clampNum(ans.letter_height_pt, 4, 40, XH0) : XH0;
+    const pg = printed && printed.find((p) => p.page === page + 1);
+    const anchored = given(ans.after_text);
+    let r = null;
+    if (anchored) {
+      if (typeof ans.after_text !== 'string' || !ans.after_text.trim()) throw new Error(`${where}: after_text must be some of the printed text on the page.`);
+      if (!pg) throw new Error(`${where}: cannot read the printed text of this PDF to find ${JSON.stringify(ans.after_text)}; give x, line_y (or y) and width instead.`);
+      r = Placing.resolve(printed, { where, page: page + 1, text: ans.after_text, nth: ans.nth, place: ans.place, xh: xhPt, size, width: num(ans.width) ? Number(ans.width) : undefined });
+      r.nthGiven = given(ans.nth);
+    } else {
+      for (const k of ['x', 'width']) if (!Number.isFinite(Number(ans[k]))) throw new Error(`${where}: ${k} must be a number.`);
+      if (!Number.isFinite(Number(ans.y)) && !Number.isFinite(Number(ans.line_y))) throw new Error(`${where}: give y (top of the box) or line_y (the printed line it sits on), or after_text (printed text to place it by).`);
+    }
+    const x = num(ans.x) ? Number(ans.x) : r.x;
+    const width = num(ans.width) ? Number(ans.width) : r.width;
+    const yGiven = num(ans.y);
+    let lineY = num(ans.line_y) ? Number(ans.line_y) : yGiven ? undefined : r && r.lineY;
+    if (anchored && !(width > 0)) throw new Error(`${where}: the space found for the answer is not wide enough; give width yourself.`);
+    const below = r && r.mode === 'below' && lineY === undefined;
+    const h = clampNum(ans.height, 8, 800, lineY !== undefined ? 28 : below ? Math.max(8, Math.min(r.avail, 40)) : 40);
+    const y = lineY !== undefined ? lineY - h : yGiven ? Number(ans.y) : r.top;
+    const out = { x, width, y, h, step: 0, count: 0, explicitStep: false, notes: [], anchored };
+    if (r) {
+      const own = ['x', 'width', 'y', 'line_y', 'height'].filter((k) => num(ans[k]));
+      out.notes.push(Placing.describe(r, { x, width, lineY: lineY === undefined ? y + h : lineY, y, h }) + (own.length ? ` [you set ${own.join(', ')}, which wins]` : ''));
+    }
+    // the ruled lines under the answer: written on each in turn when the answer wraps
+    if (given(ans.line_spacing_pt)) {
+      const st = Number(ans.line_spacing_pt);
+      if (!(st >= Placing.MIN_PITCH && st <= Placing.MAX_PITCH)) throw new Error(`${where}: line_spacing_pt must be the distance between ruled lines in points, from ${Placing.MIN_PITCH} to ${Placing.MAX_PITCH}.`);
+      if (below) throw new Error(`${where}: line_spacing_pt needs the answer to sit on a line (line_y, or after_text with place "line" or "right"); place "below" hangs from the top of the box.`);
+      out.step = st;
+      out.explicitStep = true;
+    } else if (ans.follow_lines !== false && pg && lineY !== undefined) {
+      const rule = Placing.ruleAt(pg, x, width, lineY);
+      const f = rule && Placing.followFrom(pg, rule);
+      if (f) {
+        out.step = f.pitch;
+        out.count = f.count;
+      }
+    }
+    if (!out.step && r && r.mode === 'line' && lineY !== undefined && ans.follow_lines !== false) {
+      // a lone printed rule found by after_text: the first line sits on it, later lines follow below at the writing's usual spacing
+      out.step = 2.5 * xhPt;
+      out.natural = true;
+    }
+    return out;
+  }
+
+  /** The report lines for the ruled lines an answer follows (nothing for a one-line answer on an automatically found rule, as before). */
+  function ruledNotes(pl, placed) {
+    if (!placed.ruled) return [];
+    const notes = [];
+    const loud = !pl.natural && (pl.anchored || pl.explicitStep || placed.lines > 1);
+    if (loud) notes.push(pl.explicitStep ? `follows ruled lines ${r1m(pl.step)} pt apart (line_spacing_pt)` : `follows ${pl.count} printed lines, ${r1m(pl.step)} pt apart`);
+    for (const k of placed.ruled.skips || []) notes.push(`line ${k.line} skips ${k.rules === 1 ? 'a ruled line' : k.rules + ' ruled lines'}: the tall math on the line above (or on this one) needs the room`);
+    if (placed.ruled.off.length) notes.push(`line${placed.ruled.off.length > 1 ? 's' : ''} ${placed.ruled.off.join(', ')} ${placed.ruled.off.length > 1 ? 'are' : 'is'} NOT on the ruled lines; split the answer into one answer per ruled line to keep each on its line`);
+    if (placed.pitch && placed.pitch.tight) notes.push(`the letters are taller than lines ${r1m(pl.step)} pt apart allow and min_size_ratio stops them shrinking: lines may touch`);
+    return notes;
   }
 
   const defs = [
@@ -343,6 +564,7 @@ function createTools(config) {
         const chk = Y.checkText(style, a.check || 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:!?()+-=/\'"', { fallback: false });
         const letters = [...style.byChar.values()].reduce((n, a) => n + a.length, 0); // style.count is the number of words that aligned, not letters
         const lines = [`Handwriting loaded: ${words} recorded words, ${letters} letters and symbols cut out of them (${style.byChar.size} different characters).`];
+        lines.push(`Defaults: letter height ${XH0} pt, pen ${Math.round(PEN0 * 100) / 100} pt${config.letterPt || config.penPt ? ' (set when the server was started)' : ' (the built-in ones: compare with a page the person wrote by hand and pass letter_height_pt and pen_pt if theirs differ)'}.`);
         if (chk.missing.length) {
           lines.push('No sample for: ' + chk.missing.map((m) => m.ch + (m.speck ? ' (written too small to read)' : '')).join(' '));
           const drawable = chk.missing.filter((m) => m.standIn);
@@ -354,15 +576,17 @@ function createTools(config) {
     },
     {
       name: 'write_text',
-      description: "Writes text, or TeX-style math, in the user's own handwriting and returns a picture of it (blue ink on white). It also saves a transparent SVG (and the PNG) and gives their paths; ask for format \"svg\" to get the SVG markup itself back instead of a picture. Use it to check how an answer looks before putting it on a worksheet, or to produce a handwritten snippet.",
+      description: "Writes text, TeX-style math, or both together (kind mixed: words with $math$ inside), in the user's own handwriting and returns a picture of it (blue ink on white). It also saves a transparent SVG (and the PNG) and gives their paths; ask for format \"svg\" to get the SVG markup itself back instead of a picture. Use it to check how an answer looks before putting it on a worksheet, or to produce a handwritten snippet. If one word or number came out badly, give redo ([{word, take}]) to draw just that word again with every other word unchanged, instead of another seed.",
       inputSchema: {
         type: 'object',
         required: ['text'],
         properties: {
-          text: { type: 'string', description: 'What to write. For math, TeX-style: x^2, \\frac{a}{b}, \\sqrt{x}, \\int_0^1 f(x)\\,dx.' },
-          kind: { type: 'string', enum: ['text', 'math'], description: 'Default text.' },
+          text: { type: 'string', description: 'What to write. For math, TeX-style: x^2, \\frac{a}{b}, \\sqrt{x}, \\int_0^1 f(x)\\,dx. Worked steps: one row per step (\\\\) with & before each = so they line up: f(x) &= 3x^2 \\\\ f\'(x) &= 6x.' },
+          kind: { type: 'string', enum: ['text', 'math', 'mixed'], description: 'Default text. math: TeX only. mixed: words with math inside $...$ (or \\(...\\)) in one answer that flows and wraps like text, e.g. "The slope is $\\frac{3}{4}$, so $y = 3x + 1$." \\$ is a dollar sign. In text, a $ is just a character.' },
           width_pt: { type: 'number', description: 'Line width in points before it wraps. Default 400.' },
-          letter_height_pt: { type: 'number', description: 'Height of a lowercase letter in points. Default 9.5, which looks like handwriting on a letter-size page.' },
+          letter_height_pt: { type: 'number', description: 'Height of a lowercase letter in points. Default 9.5 (or what the server was started with, --letter-pt), which looks like handwriting on a letter-size page. To match the person, compare an x on a page they wrote with an x you wrote and scale this number by the ratio (an x on paper is a little smaller than this number).' },
+          pen_pt: { type: 'number', description: 'The pen width in points, 0.2 to 5. It stays the same whatever the letter height (a real pen does not get thinner when someone writes smaller). Default 1.14, or what the server was started with (--pen-pt). Match the person: measure the width of their strokes on a page they wrote.' },
+          hand: { type: 'boolean', description: 'Math rows placed by hand (default true): each row after the first starts a little off (or lines up at its & a little off) and leans a little, as a person writes steps under each other. false: ruler straight, as before.' },
           ink: { type: 'string', description: 'Pen colour as #rrggbb. Default #1749b3 (blue).' },
           seed: { type: 'integer', description: 'A whole number from 0 up (default 1). Another number gives another take of the same text: other examples of each letter and digit are chosen, so use it to re-roll a digit that came out badly. The same number always gives the same writing.' },
           neatness: { type: 'number', description: '0 to 1, higher is easier to read. Default 0.5.' },
@@ -372,6 +596,7 @@ function createTools(config) {
           pen_width: { type: 'number', description: 'format note only: the pen width in note units. Default 1.05 (about a Notability pen at thickness 3).' },
           left: { type: 'number', description: 'format note only: where the text starts, in note units from the left edge of the drawable area (512 wide). Default 20.' },
           top: { type: 'number', description: 'format note only: where the text starts, in note units down from the top of the page (about 705 tall). Default 40.' },
+          redo: REDO_SCHEMA,
           include_base64: { type: 'boolean', description: 'Also put the PNG, base64 encoded, in the text of the reply (for a client that cannot show images). It is long, so leave it off otherwise.' },
           on_missing: { type: 'string', enum: ['error', 'fallback'], description: 'What to do about a character the handwriting has no sample of (a degree sign, a macron, a symbol they never wrote). error (default): write nothing and say which characters, and which words they are in. fallback: draw a clean vector stand-in for the ones that have one (symbols and punctuation, never letters or digits) and list them in the reply; it still stops if a letter or digit is missing.' },
         },
@@ -387,12 +612,14 @@ function createTools(config) {
         type: 'object',
         required: ['items'],
         properties: {
-          items: { type: 'array', maxItems: 100, items: { type: 'object', required: ['text'], properties: { text: { type: 'string' }, kind: { type: 'string', enum: ['text', 'math'] }, seed: { type: 'integer' }, width_pt: { type: 'number' }, letter_height_pt: { type: 'number' }, ink: { type: 'string' } } } },
+          items: { type: 'array', maxItems: 100, items: { type: 'object', required: ['text'], properties: { text: { type: 'string' }, kind: { type: 'string', enum: ['text', 'math', 'mixed'] }, seed: { type: 'integer' }, width_pt: { type: 'number' }, letter_height_pt: { type: 'number' }, ink: { type: 'string' }, redo: REDO_SCHEMA } } },
           width_pt: { type: 'number' },
           letter_height_pt: { type: 'number' },
           ink: { type: 'string' },
           neatness: { type: 'number' },
           bounce: { type: 'number' },
+          pen_pt: { type: 'number', description: 'The pen width in points; see write_text.' },
+          hand: { type: 'boolean' },
           messiness: { type: 'number' },
           format: { type: 'string', enum: ['png', 'svg', 'both', 'note'], description: 'As in write_text. Default png.' },
           on_missing: { type: 'string', enum: ['error', 'fallback'], description: 'As in write_text. With the default (error), if ANY character of ANY item has no sample the whole call stops before writing anything and lists them item by item.' },
@@ -434,7 +661,7 @@ function createTools(config) {
     },
     {
       name: 'inspect_pdf',
-      description: 'Reads a PDF and tells you where things are, so you can choose where answers go. For each page: its size in points, the printed text as lines with their position, and the ruled lines (answer lines and box edges). All positions are in points from the top-left corner of the page, the same as fill_pdf. Look at the PDF itself too if you can, since this lists only text and lines, not pictures.',
+      description: 'Reads a PDF and tells you where things are, so you can choose where answers go. For each page: its size in points, the printed text as lines with their position, and the ruled lines (answer lines and box edges), and small squares that look like checkboxes (`box`, both sides 6 to 30 pt; aim a tick or cross at one with fill_pdf marks). All positions are in points from the top-left corner of the page, the same as fill_pdf. A `line` also says the printed text it follows on its row (after "Name:") and, for a run of evenly spaced lines, its place in it (line 2 of 4, 18 pt apart); fill_pdf can then place an answer with after_text instead of x and y. Look at the PDF itself too if you can, since this lists only text and lines, not pictures.',
       inputSchema: { type: 'object', required: ['pdf'], properties: { pdf: { type: 'string', description: 'Path to the PDF.' }, min_rule_pt: { type: 'number', description: 'Shortest line to report, in points. Default 36.' } } },
       async run(a) {
         const bytes = readPdf(a.pdf);
@@ -444,43 +671,77 @@ function createTools(config) {
           lines.push(`Page ${p.page}: ${p.width} x ${p.height} pt${p.rotated ? ' (rotated: fill_pdf cannot write on it)' : ''}`);
           if (!p.text.length) lines.push('  NO TEXT on this page: it is a picture (a scan, or exported from a design app), so nothing here says where the questions and answer boxes are. Render the page and look at it to place answers, and fill_pdf cannot stop a box from growing into printed text on it.');
           for (const t of p.text) lines.push(`  text  x=${t.x} y=${t.y} w=${t.w} h=${t.h}  "${t.text}"`);
-          for (const r of p.rules) lines.push(`  line  x=${r.x} y=${r.y} w=${r.w}`);
+          const labels = Placing.ruleLabels(p); // what each line follows on its row, and its place in a run of evenly spaced lines
+          p.rules.forEach((r, i) => lines.push(`  line  x=${r.x} y=${r.y} w=${r.w}${labels[i] ? '  ' + labels[i] : ''}`));
+          for (const b of p.boxes || []) lines.push(`  box  x=${b.x} y=${b.y} w=${b.w} h=${b.h}`);
         }
         return [text(lines.join('\n'))];
       },
     },
     {
       name: 'fill_pdf',
-      description: "Writes answers in the user's handwriting onto a PDF and saves a new PDF (the original is not changed). Each answer goes in a box: x and y are the box's top-left corner in points from the page's top-left, width is how wide it may be. Give height (the box's height), or line_y instead of y to have the writing sit on a printed line at that y (use the y of a 'line' from inspect_pdf). When an answer does not fit its box at the letter size asked for, it is dealt with in this order: it wraps onto more lines inside the box's width; the box grows downward (up to max_height; by default it stops just above the nearest printed text under it, or at the bottom margin of the page; grow: false turns this off); and only as a last resort is the writing made smaller, never below min_size_ratio (default 0.8) of the size asked for. The report says for each answer whether it was wrapped, grown or shrunk, and says DOES NOT FIT if it still does not. Every character is checked before anything is written: one with no sample stops the call and is listed with the words it is in (see on_missing). Pages are numbered from 1. Do not invent answers for the user; write only what you were asked to write.",
+      description: "Writes answers in the user's handwriting onto a PDF and saves a new PDF (the original is not changed). Each answer goes in a box: x and y are the box's top-left corner in points from the page's top-left, width is how wide it may be. Give height (the box's height), or line_y instead of y to have the writing sit on a printed line at that y (use the y of a 'line' from inspect_pdf). When an answer does not fit its box at the letter size asked for, it is dealt with in this order: it wraps onto more lines inside the box's width; the box grows downward (up to max_height; by default it stops just above the nearest printed text under it, or at the bottom margin of the page; grow: false turns this off); and only as a last resort is the writing made smaller, never below min_size_ratio (default 0.8) of the size asked for. The report says for each answer whether it was wrapped, grown or shrunk, and says DOES NOT FIT if it still does not. Every character is checked before anything is written: one with no sample stops the call and is listed with the words it is in (see on_missing). You can skip the arithmetic: give after_text (printed text such as 3. or Name:, with place line, right, below or auto) instead of x, y and width, and the answer is put on the printed line after that text or in the blank space next to it; and when an answer sits on a ruled line with more evenly spaced rules under it, a wrapped answer is written on each rule in turn (follow_lines, line_spacing_pt). The report says what was resolved, and WARNING lines say when the writing covers printed text, covers another answer or leaves the page (the file is still saved: look at the page). Pages are numbered from 1. Do not invent answers for the user; write only what you were asked to write. It can also draw pen marks with `marks`: circle (round an option), tick or cross (in a checkbox), underline, strike (cross out), box (round a final answer), arrow and line, aimed at a rectangle or at printed text (`text`), in the same pen as the writing; answers may be left out when there are marks. An answer can take redo ([{word, nth, take}]) to draw one word of it again and keep the others as they were.",
       inputSchema: {
         type: 'object',
-        required: ['pdf', 'answers'],
+        required: ['pdf'],
         properties: {
           pdf: { type: 'string', description: 'Path to the PDF.' },
           out: { type: 'string', description: 'Where to save. Default: <name>-filled.pdf in the output folder.' },
           ink: { type: 'string', description: 'Pen colour as #rrggbb. Default #1749b3.' },
           neatness: { type: 'number' },
           bounce: { type: 'number' },
+          pen_pt: { type: 'number', description: 'The pen width in points (0.2 to 5), the same for every answer and mark whatever its letter height, also when an answer is shrunk to fit. Default 1.14, or what the server was started with (--pen-pt).' },
+          hand: { type: 'boolean', description: 'Math rows placed by hand (default true): see write_text.' },
           notability: { type: 'boolean', description: 'Also save a Notability note (<name>-filled.note) with the PDF as its pages and the answers on top as pen strokes that can be edited in Notability. Default false.' },
           pen_width: { type: 'number', description: 'With notability: the pen width in note units. Default 1.05.' },
           preview: { type: 'string', enum: ['none', 'all', 'digits'], description: 'Return a small picture of each answer\'s ink (cropped to the ink, on white, about 3 pixels per point, at most 640 px wide) with the report, so you can check digits without rendering and cropping whole pages. all: every answer. digits: only the answers that contain a digit. none (default). They show the writing only, not the page behind it, and at most 20 are returned.' },
           on_missing: { type: 'string', enum: ['error', 'fallback'], description: 'What to do about a character the handwriting has no sample of. error (default): write nothing, and list the characters and the words (and answers) they are in. fallback: draw a clean vector stand-in for symbols and punctuation that have one (a degree sign, a macron, brackets, ...) and list them in the report; letters and digits can never be faked, so one of those missing still stops the call.' },
+          marks: {
+            type: 'array',
+            description: 'Pen marks drawn like a hand does: wobbly, in the same pen and ink as the writing, the same every time for the same seed. Aim each at a rectangle (x, y, width, height in points from the top-left of the page) or at printed text (text, optional nth). arrow and line use x1, y1, x2, y2 instead (the arrow head is at x2, y2). tick and cross with only x, y get a square of about 1.4 x the letter height whose top-left corner is x, y. If the text is not printed on that page the call stops before anything is drawn and lists the closest printed lines.',
+            items: {
+              type: 'object',
+              required: ['page', 'type'],
+              properties: {
+                page: { type: 'integer', description: 'From 1.' },
+                type: { type: 'string', enum: Marks.TYPES, description: 'circle: a loop round the target. tick: a check mark inside it. cross: an X inside it. underline: a line under it. strike: a line through it. box: a rectangle round it. arrow, line: from x1,y1 to x2,y2.' },
+                text: { type: 'string', description: 'Aim at this printed text (found on that page; exact first, then ignoring case and extra spaces), instead of a rectangle. For example "B)".' },
+                nth: { type: 'integer', description: 'With text: which match on the page, from 1 (reading order). Default 1; the report says when there were more matches.' },
+                x: { type: 'number' },
+                y: { type: 'number' },
+                width: { type: 'number' },
+                height: { type: 'number' },
+                x1: { type: 'number' },
+                y1: { type: 'number' },
+                x2: { type: 'number' },
+                y2: { type: 'number' },
+                letter_height_pt: { type: 'number', description: 'The pen is the one answers use at this letter height (default 9.5), and the loop padding, arrow head and default tick size follow it. Give the same value as the writing on the page.' },
+                seed: { type: 'integer', description: 'A whole number from 0 up. Without one, the mark gets its own seed from where it sits, so two circles are never identical.' },
+              },
+            },
+          },
           answers: {
             type: 'array',
             items: {
               type: 'object',
-              required: ['page', 'x', 'width', 'text'],
+              required: ['page', 'text'],
               properties: {
                 page: { type: 'integer', description: 'From 1.' },
-                x: { type: 'number' },
+                x: { type: 'number', description: 'Left edge of the box. Needed unless after_text is given (then it overrides the position found).' },
                 y: { type: 'number', description: 'Top of the box.' },
                 line_y: { type: 'number', description: 'Instead of y: the y of the printed line the writing sits on.' },
-                width: { type: 'number' },
+                width: { type: 'number', description: 'How wide the writing may be. Needed unless after_text is given (then it overrides the width found).' },
                 height: { type: 'number', description: 'Default 28 (one line) when line_y is used, otherwise 40.' },
+                after_text: { type: 'string', description: 'Place the answer by printed text instead of x and y/line_y: for example "3." or "Name:". It is found on that page (exact first, then ignoring case and extra spaces); if it is not printed there the call stops before anything is drawn and lists the closest printed lines. Where the answer goes is set by place. Anything you also give (x, width, y, line_y, height) wins over what was found. The report says what was resolved.' },
+                nth: { type: 'integer', description: 'With after_text: which match on the page, from 1 (reading order). Default 1; the report says "first of N matches" when there were more.' },
+                place: { type: 'string', enum: Placing.PLACES, description: 'With after_text. line: on the printed ruled line that belongs to the text (a rule on its row to the right of it, else the first rule under it before other printed text); x, line_y and width are the rule\'s. right: in the blank space right of the text on its row, sitting on its baseline, up to the next printed text or the margin. below: in the blank space under the text from its left edge, down to the next printed text. auto (default): line if there is one, else right if at least 60 pt are free, else below. line with no line found stops the call.' },
+                line_spacing_pt: { type: 'number', description: 'The distance in points between ruled lines the answer is written on, 10 to 60: a wrapped answer puts line 1 on line_y (or the box\'s bottom edge), line 2 one step lower, and so on, and may grow only as far as other printed text allows. Needed only for lined paper the PDF does not expose as rules; rules drawn in the PDF are followed automatically.' },
+                follow_lines: { type: 'boolean', description: 'Default true: when the answer sits on a printed rule (line_y or after_text) with more evenly spaced rules under it (same x, 10 to 60 pt apart), its wrapped lines land on those rules, and the box may grow only to the last one; the letters are made smaller (within min_size_ratio) if they are too tall for the spacing. false turns this off.' },
                 text: { type: 'string' },
-                kind: { type: 'string', enum: ['text', 'math'] },
+                kind: { type: 'string', enum: ['text', 'math', 'mixed'] },
                 letter_height_pt: { type: 'number' },
                 seed: { type: 'integer', description: 'A whole number from 0 up. Without one, each answer gets its own seed from where it sits on the page, so no two answers open alike (the report says which). Another number is another take of this answer (other examples of each letter and digit): use it to re-roll a digit that came out badly. If a digit has only one or two clean examples the report says so: another seed can give the same one again.' },
+                redo: REDO_SCHEMA,
                 stagger: { type: 'boolean', description: 'true: start this answer a little in from the left (differently on every answer, the right edge stays), so answers do not all start on one vertical line.' },
                 shrink_to_fit: { type: 'boolean', description: 'Last resort when wrapping and growing are not enough: make the letters smaller, down to min_size_ratio. Default true. false: never shrink (it wraps and grows, and reports DOES NOT FIT if that is not enough).' },
                 min_size_ratio: { type: 'number', description: 'The smallest the letters may be made, as a fraction of letter_height_pt (or the default 9.5 pt). Default 0.8, 0.3 at the lowest. Anything smaller than the size asked for is reported.' },
@@ -494,7 +755,10 @@ function createTools(config) {
       async run(a) {
         const { style } = await load();
         const bytes = readPdf(a.pdf);
-        if (!Array.isArray(a.answers) || !a.answers.length) throw new Error('answers must be a list with at least one answer.');
+        if (a.answers === undefined || a.answers === null) a.answers = [];
+        if (!Array.isArray(a.answers)) throw new Error('answers must be a list of answers.');
+        if (a.marks !== undefined && a.marks !== null && !Array.isArray(a.marks)) throw new Error('marks must be a list of marks.');
+        if (!a.answers.length && !(a.marks && a.marks.length)) throw new Error('Give at least one answer (answers) or one mark (marks).');
         const PDFLib = pdfLib();
         const probe = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
         const sizes = probe.getPages().map((p) => {
@@ -507,9 +771,10 @@ function createTools(config) {
         const problems = [];
         const texProblems = [];
         const previewJobs = [];
+        const inks = []; // each answer's ink in page points, for the warnings
         // where the printed text is, so a box that grows stops above it (unless the answer says how far it may grow)
         let printed = null;
-        if (a.answers.some((x) => x && x.grow !== false && !(x.max_height > 0))) {
+        if (a.answers.length) { // also for after_text, the ruled lines and the warnings, which all need to know where the printed text and lines are
           try {
             printed = await inspectPdf(bytes, { minRule: 36 });
           } catch {
@@ -522,12 +787,11 @@ function createTools(config) {
           if (!(page >= 0 && page < sizes.length)) throw new Error(`${where}: page ${ans.page} does not exist (the PDF has ${sizes.length}).`);
           if (typeof ans.text !== 'string' || !ans.text.trim()) throw new Error(`${where}: text is empty.`);
           banEmDash(ans.text, where);
-          for (const k of ['x', 'width']) if (!Number.isFinite(Number(ans[k]))) throw new Error(`${where}: ${k} must be a number.`);
-          if (!Number.isFinite(Number(ans.y)) && !Number.isFinite(Number(ans.line_y))) throw new Error(`${where}: give y (top of the box) or line_y (the printed line it sits on).`);
-          const h = clampNum(ans.height, 8, 800, Number.isFinite(Number(ans.line_y)) ? 28 : 40);
-          const y = Number.isFinite(Number(ans.line_y)) ? Number(ans.line_y) - h : Number(ans.y);
-          const kind = ans.kind === 'math' ? 'math' : 'text';
-          const box = { page, x: Number(ans.x), y, w: Number(ans.width), h, text: ans.text, kind, xhPt: ans.letter_height_pt ? clampNum(ans.letter_height_pt, 4, 40, Sheet.DEFAULT_XH_PT) : undefined, seed: ans.seed === undefined || ans.seed === null || ans.seed === '' ? placeSeed(page, ans.x, y, ans.text) : seedOf(ans.seed, where).seed, auto: ans.shrink_to_fit !== false, minRatio: clampNum(ans.min_size_ratio, 0.3, 1, 0.8) };
+          const pl = placeFor(ans, where, printed, sizes[page], page); // x, y, width, height, from the numbers given or from after_text
+          const { h, y } = pl;
+          const kind = kindOf(ans);
+          const box = { page, x: pl.x, y, w: pl.width, h, lineStep: pl.step || undefined, text: ans.text, kind, xhPt: ans.letter_height_pt ? clampNum(ans.letter_height_pt, 4, 40, XH0) : XH0, seed: ans.seed === undefined || ans.seed === null || ans.seed === '' ? placeSeed(page, pl.x, y, ans.text) : seedOf(ans.seed, where).seed, auto: ans.shrink_to_fit !== false, minRatio: clampNum(ans.min_size_ratio, 0.3, 1, 0.8) };
+          if (ans.redo !== undefined) box.redo = redoOf(ans.redo, where, kind);
           if (ans.stagger === true || a.stagger === true) {
             // start a little in from the left, differently on every answer, and keep the right edge where it was
             const sh = Math.min(box.w * 0.25, (((Math.imul(box.seed + 1, 2654435761) >>> 8) % 1000) / 1000) * 1.4 * (box.xhPt || Sheet.DEFAULT_XH_PT) * 2);
@@ -546,29 +810,50 @@ function createTools(config) {
                 blocker = t;
               }
             }
+            // and a printed line under the whole width of the box (the bottom edge of a table cell, the next answer's line): writing
+            // never runs through it. An answer on ruled lines writes on them instead (lineStep), and follow_lines: false says to write
+            // across them, so then they do not stop it.
+            if (!pl.step && ans.follow_lines !== false) {
+              for (const r of (printed[page] && printed[page].rules) || []) {
+                if (r.x <= box.x + 2 && r.x + r.w >= box.x + box.w - 2 && r.y > box.y + box.h + 0.5 && r.y - 2 - box.y < room) {
+                  room = r.y - 2 - box.y;
+                  blocker = { rule: true, y: r.y };
+                }
+              }
+            }
           }
           box.growTo = ans.grow === false ? box.h : Math.max(box.h, Math.min(ans.max_height > 0 ? Number(ans.max_height) : room, sizes[page].h - box.y));
+          if (pl.count) box.growTo = Math.max(box.h, Math.min(box.growTo, box.h + (pl.count - 1) * pl.step + 0.5)); // not past the last rule of the run
           box.blocker = blocker;
           const label = `${where} (page ${page + 1})`;
-          const chk = checkPlain(style, { text: ans.text, on_missing: a.on_missing }, kind);
+          let chk;
+          try {
+            chk = checkPlain(style, { text: ans.text, on_missing: a.on_missing }, kind);
+          } catch (e) {
+            throw new Error(`${where}: ${e.message}`); // an unclosed $ in mixed text
+          }
           if (chk.missing.length) {
             problems.push({ where: label, missing: chk.missing });
             return;
           }
-          const placed = Sheet.layoutBox(style, box, look);
-          if (kind === 'math' && placed.unknown.length) texProblems.push({ where: label, text: ans.text, unknown: placed.unknown });
-          const gone = kind === 'math' ? mathMissing(ans.text, placed) : placed.missing.map((ch) => ({ ch, code: 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'), words: wordsWith(ans.text, ch), standIn: false }));
+          const placed = layoutWithRedo(where, style, box, look);
+          if (kind !== 'text' && placed.unknown.length) texProblems.push({ where: label, text: ans.text, unknown: placed.unknown });
+          const gone = kind !== 'text' ? mathMissing(ans.text, placed) : placed.missing.map((ch) => ({ ch, code: 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'), words: wordsWith(ans.text, ch), standIn: false }));
           if (gone.length) {
             problems.push({ where: label, missing: gone });
             return;
           }
           items.push({ box, placed });
-          report.push(fitReport(label, box, placed, drawnNotes(chk, placed).concat(digitNotes(style, ans.text)), seedOf(ans.seed).given ? seedOf(ans.seed).seed : `own seed ${box.seed}`));
+          inks.push({ label, page, boxes: Placing.inkBoxes(box, placed) });
+          report.push(fitReport(label, box, placed, pl.notes.concat(ruledNotes(pl, placed), drawnNotes(chk, placed), digitNotes(style, ans.text), redoLines(placed)), seedOf(ans.seed).given ? seedOf(ans.seed).seed : `own seed ${box.seed}`));
           const wantPreview = a.preview === true || a.preview === 'all' || (a.preview === 'digits' && /[0-9]/.test(ans.text));
           if (wantPreview) previewJobs.push({ label, placed });
         });
         if (problems.length || texProblems.length) throw new Error([texProblems.length ? texMessage(texProblems) : '', problems.length ? missingMessage(problems) : ''].filter(Boolean).join('\n\n')); // before a single stroke is drawn
-        const out = await Sheet.writeInk(PDFLib, bytes, items, { ink: inkOf(a), pen: 1, constant: true });
+        // pen marks: every one is checked (page, rectangle, text found) before anything is drawn
+        report.push(...(await marksFor(a, bytes, sizes, items, printed)));
+        report.push(...Placing.warnings(inks, printed, sizes)); // quiet unless the writing covers printed text, another answer, or leaves the page
+        const out = await Sheet.writeInk(PDFLib, bytes, items, Object.assign({ ink: inkOf(a), constant: true }, penLook(a)));
         const dest = a.out ? path.resolve(a.out) : outPath(safeName(path.basename(a.pdf).replace(/\.pdf$/i, '')) + '-filled.pdf');
         if (path.resolve(a.pdf) === dest) throw new Error('out is the same file as pdf. Choose another name; the original is never overwritten.');
         fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -585,7 +870,7 @@ function createTools(config) {
         for (const pg of used) {
           const w = sizes[pg].w;
           if (w > 1.5 * 612 && a.answers.some((x) => Math.round(Number(x.page)) - 1 === pg && !x.letter_height_pt)) {
-            pageNotes.push(`Page ${pg + 1} is ${Math.round(w)} pt wide, ${(w / 612).toFixed(1)} times a letter page: answers without letter_height_pt are written at ${Sheet.DEFAULT_XH_PT} pt and will look small next to its print. Measure the printed text and set letter_height_pt to about 60% of its x-height (around ${Math.round(Sheet.DEFAULT_XH_PT * 0.4 * (w / 612))} pt for a page this size).`);
+            pageNotes.push(`Page ${pg + 1} is ${Math.round(w)} pt wide, ${(w / 612).toFixed(1)} times a letter page: answers without letter_height_pt are written at ${XH0} pt and will look small next to its print. Scale letter_height_pt with the page (around ${Math.round(XH0 * 0.4 * (w / 612))} pt for a page this size), then compare an x you wrote with the printed text and adjust.`);
           }
           if (printed && printed[pg] && !printed[pg].text.length) pageNotes.push(`Page ${pg + 1} has no text layer (it is a picture): the boxes could not be checked against the printed questions, so look at the page to make sure no answer sits on top of one.`);
         }

@@ -64,12 +64,36 @@ Fitting an answer to its box (fill_pdf): too long for the box means, in this ord
   forbids it), and only as a last resort are the letters made smaller, never below "min_size_ratio" (default 0.8) of the size you
   asked for. The report says for every answer: fits as it is / WRAPPED / box GROWN / SHRUNK / DOES NOT FIT. Read it. If it says
   DOES NOT FIT, or SHRUNK to a size that looks different from the other answers on the page, make the box taller or wider or
-  shorten the text; do not hand in a page where answers are at visibly different sizes. Wrapped lines do not follow the printed
-  ruled lines under the box, so look at the page.
+  shorten the text; do not hand in a page where answers are at visibly different sizes. Wrapped lines follow the printed ruled
+  lines under the box when there are some (see Placing answers); otherwise they are spaced evenly. Look at the page.
+
+Placing answers (fill_pdf, inspect_pdf): you do not have to work out x, y and width. Give  "after_text"  (printed text on that page,
+  such as "3." or "Name:"; "nth": 2 for the second match) instead of x and y/line_y, and  "place":
+    "line"   on the printed ruled line that belongs to the text: a rule on its row to the right of it, else the first rule under it
+             before other printed text (x, line_y and width are the rule's). No line found: the call stops and says so.
+    "right"  the blank space right of the text on its row, on its baseline, up to the next printed text or the margin.
+    "below"  the blank space under the text, from its left edge down to the next printed text.
+    "auto"   (default) line if there is one, else right if at least 60 pt are free, else below.
+  Anything you also give (x, width, y, line_y, height) wins over what was found. The text not being printed on that page stops the
+  call before anything is drawn and lists the closest printed lines. The report says what was resolved:
+    placed on the printed line after "3." (x 120.0, line_y 214.5, width 380.0) (first of 2 matches)
+  Ruled lines: when an answer sits on a printed rule (line_y or after_text) and more rules lie under it at a regular spacing (same x,
+  10 to 60 pt apart), a wrapped answer is written on each rule in turn ("follows 3 printed lines, 18.0 pt apart"), and the box grows
+  only to the last rule. Letters too tall for the spacing are made smaller within min_size_ratio, and the report says so. For lined
+  paper the PDF does not draw as lines give "line_spacing_pt": 24 (line 1 on line_y, the next one 24 pt lower, and so on).
+  "follow_lines": false turns the automatic behaviour off. A mixed line holding tall math (a fraction) keeps every line on a rule:
+  a fraction over ordinary words just pokes under its rule and the next line stays on the next rule; only when it would really
+  collide with ink on the next line (a tall letter right under it) do the lines after it skip whole rules (the report says "line 2 skips a ruled line"), so count the rules the answer needs: a skipped rule counts, and
+  "DOES NOT FIT" means the rules ran out.
+  WARNING lines in the report say when the writing covers printed text, covers another answer, or leaves the page, with how many
+  points. The file is still saved: look at the page and move the answer. No warning means none was found.
+  inspect_pdf adds to each "line" the printed text it follows (after "Name:") and, for evenly spaced rules, line 2 of 4, 18 pt apart.
+    fill_pdf {"pdf": "/path/worksheet.pdf", "answers": [{"page": 1, "after_text": "3.", "text": "Because it is heavier, so it sinks."},
+              {"page": 1, "after_text": "Name:", "place": "right", "text": "my answer"}]}
 
 Big pages and picture pages: letter_height_pt defaults to 9.5, which is right on letter or A4 paper. On a slide-sized page
-  (a Canva or Google Slides export can be 1920 or 2560 pt wide) that looks tiny next to the print: set letter_height_pt to
-  about 60% of the printed x-height (around 14 to 16 pt on a 2560 pt page). fill_pdf says so when you forget. If inspect_pdf
+  (a Canva or Google Slides export can be 1920 or 2560 pt wide) that looks tiny next to the print: scale letter_height_pt with
+  the page (around 16 pt on a 2560 pt page), then compare an x you wrote with the printed text and adjust. fill_pdf says so when you forget. If inspect_pdf
   says NO TEXT on a page, the page is a picture: nothing tells you where the questions and the answer fields are, and the box
   cannot be stopped from growing over printed text. Render the page, look at it, put each answer INSIDE its answer field below
   its question, and look at the filled page before you hand it over.
@@ -83,6 +107,7 @@ Spanish: send the text with its real characters, for example  "text": "¿Cómo e
 Math input:  x^2   x_1   \frac{a}{b}   \sqrt{x} or sqrt(x)   \sqrt[3]{x} or cubert(x)   \int_0^1   \sum_{i=1}^{n}
   \text{ words }   for plain words inside math.     "\ " (backslash space) for a space that stays.
   Ordinary spaces inside math are ignored, like in TeX.
+  Several rows: \\ (or a new line) between them, and & where the rows line up:  f(x) &= 3x^2 \\ f'(x) &= 6x
 
 Digits: they are the weakest part, and now less wobbly in dense math (digits are brought to the person's usual size and baseline,
   operators sit in the middle of a digit with room round them, digits are spaced the way the person spaces their own numbers so they
@@ -94,11 +119,37 @@ Digits: they are the weakest part, and now less wobbly in dense math (digits are
 Seeds: write_text, write_batch and fill_pdf take "seed" (a whole number from 0; in fill_pdf an answer with none gets its own seed from where it sits on the page, so answers with the same words do not open alike and the report says "own seed N"; write_text and write_batch default to 1). The same
   seed is the same writing; another seed is another take. For digits another seed picks another of the person's clean examples, so
   to re-roll one bad digit, change the seed of that answer. fill_pdf says (seed N) in the report when you gave one.
+Redo one word: when ONE word or number came out badly, do not change the seed (that redraws the whole answer and can spoil a word that was
+  fine). Give "redo" on write_text, on a write_batch item or on a fill_pdf answer and only that word is drawn again; every other word keeps
+  exactly the same example of every letter (positions may shift a little, because the redone word has another width):
+      {"text": "g = 9.81 m/s and t = 4.5 s", "seed": 3, "redo": [{"word": "9.81", "take": 2}]}
+  word is a word of the text as typed (split on spaces). The whole token is matched first, then ignoring punctuation round it, so "9.81"
+  finds "9.81," and "(9.81)". nth (from 1, reading order) picks one of several; without it the first is used and the report says "first of
+  N". take (from 1, default 1): take 1 is another drawing than the plain one, take 2 yet another, and the same call always gives the same
+  picture, so ask for take 2 if take 1 was no better. Several words: list several entries. Each gives one report line, for example
+  redo "9.81" (take 2): 3 of 4 characters changed. If the writer has no other example that fits (a digit with one clean example) the word
+  is drawn as it was and the report says so ("could not change ..."): then the person has to write more of it in the Teach tab. A word that
+  is not in the text stops that answer before anything is drawn, and the message lists the words. In kind "mixed" a piece of math is one
+  word: give its TeX ({"word": "x + y"}) or {"math": 2} for the second piece. In kind "math" word is a written run as it appears in
+  the TeX: digits with their decimal point, or a run of letters ({"text": "F = 9.81 \\times 4.5", "kind": "math", "redo": [{"word": "9.81"}]});
+  operators the writer never wrote are drawn stand-ins, not runs, so they cannot be redone; nth counts matching runs in order, and the
+  message for a run that is not there lists the runs. Inside a mixed answer, {"math": 1, "word": "9.81"} redoes that run inside the
+  first piece of math and leaves the rest of the piece alone. Use redo for one bad word; use seed to see a whole new take.
 Previews: fill_pdf with "preview": "digits" (or "all") returns a small picture of each answer's ink (5 to 10 KB each) so you can check
   digits without rendering and cropping whole pages. It shows the writing only, not the page behind it.
 Math TeX: only the commands in handwriting_status {"math_help": true} work (arrows \Rightarrow \implies \iff, sets \in \cup, \bar \vec \hat,
   primes y' f'', Greek, \frac \sqrt \int \sum ...). Anything else is refused with a short message and suggestions, never written out
   as a word. Symbols the person never wrote are drawn as clean stand-ins and the reply says so; Greek letters need the person's own.
+
+Words and math together: "kind": "mixed" (write_text, write_batch, and each fill_pdf answer). Put the math between single dollar signs
+  inside ordinary sentences, so a worked answer is ONE answer instead of boxes you line up by hand:
+    {"text": "The slope is $\\frac{3}{4}$, so $y = 3x + 1$.", "kind": "mixed"}
+  $...$ and \\(...\\) are math (the same TeX as math kind); \\$ is a dollar sign. The words flow and wrap like text; each piece of math is
+  one unbreakable piece on the same baseline, same size and slant. A comma or full stop typed right after the closing $ stays against
+  the math. A line holding a fraction or an integral with limits gets extra room; other lines are spaced as usual. Math cannot contain a
+  line break. An unclosed $ is an error that says where (nothing is guessed). A missing letter, a missing digit in the math or an unknown
+  TeX command stops the call, as above. In kind "text" a $ is just a character, so use "mixed" whenever there is math in the sentence.
+  With a digit in the math, on_missing "fallback" cannot help: digits are never faked.
 
 Up and down: every line of writing slides a little above and below the line (a slow wave, each word a little up or down, a slight bounce
   from letter to letter), so it does not sit on a typeset baseline. "bounce" (0 to 3, default 1.5) on write_text, write_batch and fill_pdf
@@ -110,6 +161,52 @@ Marks and capitals: tildes and other accents are one smooth stroke, drawn fresh 
 Fills that read as handwriting, not as typed text turned into handwriting: write short answers, not full-width tidy lines; give each answer its own
   place and, if wanted, "stagger": true (starts it a little in from the left, differently each time); no dashes or hyphens as separators in
   prose, use commas; EM DASHES ARE REFUSED by the tools (use a comma, a full stop or a new sentence).
+
+Looking like THEIR page, not a generated one. Before you fill a worksheet, ask for one page they did themselves by hand (an earlier
+  homework) and put your result next to it. A friend's page was spotted at once; measured against his own pages, what gave it away was:
+  1. Too big for the pen. His x is about 6 pt tall and his digits 10 pt; ours were 7.5 and 11.5 with the same pen, so the ink looked thin
+     and drawn. letter_height_pt is not the height of an x on paper (at 9.5 his x's came out about 7.5 pt): compare an x on their page
+     with an x on yours and scale letter_height_pt by that ratio (for him about 9.5 x 6.0 / 7.5, so 7.5 to 8). pen_pt is the width of
+     their strokes in points (about 1.1 for him) and stays that wide at any letter size. For good: have the server started with
+     --letter-pt and --pen-pt; handwriting_status says which defaults are in use.
+  2. An answer key instead of work. Every problem got the same three or four tidy notes ("zeros - ...", "up - ...", "down - ...",
+     "crit - ...", "undefi") and no working. His real pages show the work the worksheet asks for: rewrite the function, apply the rule
+     with the inside written out, (2(-8)x + 4), then simplify on the next line. Write what they would write, in their words and habits
+     (copy them from their page: how they write a fraction in an exponent, whether each line starts with f'(x) = or with =), and do not
+     repeat one template on every problem.
+  3. Ruler-straight blocks. Every line of every answer started at exactly the same x, evenly spaced, beside every graph. Write worked
+     steps as ONE kind "math" answer, one step per row (\\), with & before each = so the = signs stand under each other:
+       f'(x) &= -\frac{1}{3}(2(-8)x+4)(-8x^2+4x)^{-4/3} \\ &= -\frac{1}{3}(-16x+4)(-8x^2+4x)^{-4/3}
+     Rows are placed by hand (each starts or lines up a little off and leans a little; "hand": false turns it off). Put each answer
+     where a person would (under or beside its question, in the room there is), not all on one vertical line.
+  4. Packed math. He leaves clear room round = and + and inside brackets; ours touched. Spacing in equations now comes from the
+     equations the person wrote in the "x and y" and "dy/dx and calculus" rounds: if they skipped those, equations come out tighter than
+     they write, so ask them to do those two rounds.
+  5. Words in math mode. "zeros - 0" written as math floats the minus up next to the letters. Use kind "mixed" for a sentence with math
+     in it ("zeros at $x = 0$ and $x = \pm\frac{3\sqrt{10}}{10}$").
+  Then look at your page and theirs side by side again before handing it over.
+
+Marks (fill_pdf "marks"): what a person does with a pen besides writing words. Drawn wobbly, in the same pen and ink as the writing,
+  the same for the same seed, and each mark that has no "seed" gets its own from where it sits, so two circles are never alike.
+  answers may be left out when there are marks. All marks are checked before anything is drawn.
+    circle     a loop round the target (a little bigger, a little tilted, not quite closed)    tick   a check mark in the target
+    cross      an X in the target       underline  a line under it      strike  a line through it (crossing out)
+    box        a rectangle round it     arrow, line  from x1,y1 to x2,y2 (the arrow head is at x2,y2)
+  Aim a mark at printed text:  {"page": 1, "type": "circle", "text": "B)"}  (exact text first, then ignoring case and extra spaces;
+  "nth": 2 for the second match on the page; with several matches and no nth the first is used and the report says "first of N
+  matches"; if it is not printed on that page the call stops and lists the closest printed lines), or at a rectangle in points from
+  the page's top-left: {"page": 1, "type": "tick", "x": 72, "y": 410, "width": 12, "height": 12}. A tick or cross with only x and y
+  gets a square of about 1.4 x the letter height whose top-left corner is x,y. inspect_pdf lists checkbox-like squares as
+  "box  x= y= w= h=": aim a tick at one of those. Give "letter_height_pt" when the writing on the page is not the default 9.5.
+  Circle an option:
+    fill_pdf {"pdf": "/path/quiz.pdf", "marks": [{"page": 1, "type": "circle", "text": "B)"}]}
+  Tick a box and write an answer on the same page:
+    fill_pdf {"pdf": "/path/form.pdf", "marks": [{"page": 1, "type": "tick", "x": 72, "y": 410, "width": 12, "height": 12}],
+              "answers": [{"page": 1, "x": 72, "line_y": 192, "width": 468, "text": "Because it is heavier"}]}
+  The report has one line per mark, for example: mark 1 (page 1): circle round "B)" at x 212.4, y 318.0, 14.2 x 11.0 pt. The text's
+  rectangle is found from the PDF's own text items; inside one item the position of a short piece is an estimate, so look at the page
+  (a circle that cuts through a letter or sits half a letter off: aim it with a rectangle instead). With notability: true the marks
+  are pen strokes in the note too.
 
 Rules
   - Look at every result before you hand it over. Digits are the weakest part: check numbers carefully.
