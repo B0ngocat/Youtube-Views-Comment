@@ -8,15 +8,15 @@ It is read into memory and never sent anywhere.
 Everything, for someone starting from scratch (no password): the whole project, both servers and a setup guide.
 Give this to an AI assistant and tell it to read START-HERE.txt inside:
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-engine.zip
-  sha256sum handwriting-engine.zip     # should be 768fd5ae6ebe0930538ded8867dce8b1702fe4b9eb52a2fb5d1fe93677b49a0a
+  sha256sum handwriting-engine.zip     # should be 3b70962ae5badd75c68eab430e3a6d58580d6f088960e5487822bb2c2c9de79c
   unzip handwriting-engine.zip
 
 Just the server
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp.js
-  sha256sum handwriting-mcp.js     # should be 96372ea93b129c70398d4c4e2397ef3cbd26b9860512b32c5ce9bbaca32170cc
+  sha256sum handwriting-mcp.js     # should be 7d824356ceb2de04098fe7117c49ad18ef91b5d49eb31c8a090cefca9adc8c6c
 
 A version that can also read and fill PDFs (2 MB) is https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp-pdf.js
-  sha256 978f48e3a88cc5548ab83d695f59c703a4d378d0529acbcb27e9ecb24272d3aa
+  sha256 be917dc48074d78ecca0ad54e9dd79553c3f036e17a02049f9003b9046530a9c
 
 Run it (speaks MCP over stdin/stdout). The owner's handwriting is published on the site, locked with a password, and this copy
 already knows where it is, so all it needs is the password, which the owner gives you:
@@ -78,7 +78,10 @@ Their page, not a generated one (from the owner's real homework next to an AI's)
 small); in kind math a/b is stacked as they write it (dy/dx, x/2; exponents keep the slash; \slash stays a slash) and typed
 spaces are kept; write the work (f'(x) = ..., factor, solve), not answer-key labels (Der:, CP:, EP:); one statement per row;
 32^2 not "32 squared"; kind mixed for sentences with math; a sign_chart mark (x, y, width, points, signs, label) on every
-increasing/decreasing or extrema problem; use the room in the box. Read "Looking like THEIR page" in FOR-THE-AI.txt.
+increasing/decreasing or extrema problem; use the room in the box; short pieces and arrows, not full sentences; now and then a
+false start crossed out with the scribble mark; give all of a page's answers in ONE fill_pdf call (a recorded word is then not
+pasted twice); not one column: rows of math wander right as they would by hand, \\> puts a side result beside its row, and a
+problem is split into two or three answers around the box (working left, chart and conclusion right, arrow marks). Read "Looking like THEIR page" in FOR-THE-AI.txt.
 
 Big pages and picture pages: letter_height_pt defaults to 9.5 (right for letter/A4). On a slide-sized page (1920 or 2560 pt wide,
 a Canva export) scale it with the page, around 16 pt on a 2560 pt page, and compare an x with the print; fill_pdf warns when you do not.

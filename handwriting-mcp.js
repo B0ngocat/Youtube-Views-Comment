@@ -483,7 +483,7 @@ function createTools(config) {
   }
 
   /** Check and lay out one piece of writing. Writes nothing. Returns what renderOne needs, and the characters that block it. */
-  async function prepare(a) {
+  async function prepare(a, memory) {
     if (typeof a.text !== 'string' || !a.text.trim()) throw new Error('text is required.');
     banEmDash(a.text, '');
     const { style } = await load();
@@ -494,7 +494,7 @@ function createTools(config) {
     if (a.redo !== undefined) box.redo = redoOf(a.redo, '', kind);
     const chk = checkPlain(style, a, kind);
     if (chk.missing.length) return { a, format, chk, missing: chk.missing };
-    const placed = Sheet.layoutBox(style, box, Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a) }));
+    const placed = Sheet.layoutBox(style, box, Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory }));
     const missing = kind !== 'text' ? mathMissing(a.text, placed) : placed.missing.map((ch) => ({ ch, code: 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'), words: wordsWith(a.text, ch), standIn: false }));
     return { a, format, chk, placed, missing, unknown: kind !== 'text' ? placed.unknown : [] };
   }
@@ -619,7 +619,8 @@ function createTools(config) {
       }
       const seed = mk.seed === undefined ? placeSeed(page, Number(mk.x), Number(mk.y), String(mk.points)) : seedOf(mk.seed, where).seed;
       chart.marks.forEach((m, k) => marks.push(Object.assign({ page: mk.page, letter_height_pt: xh, seed: seed + k }, m)));
-      chart.writing.forEach((t, k) => a.answers.push({ page: mk.page, x: Math.max(0, t.x), line_y: t.line_y, width: t.width, text: t.text, kind: 'math', letter_height_pt: xh, seed: seed + 31 + k, grow: false }));
+      // kind mixed with the whole text as math: a math answer hangs from the top of its box, a mixed one sits on line_y
+      chart.writing.forEach((t, k) => a.answers.push({ page: mk.page, x: Math.max(0, t.x), line_y: t.line_y, height: 3 * xh, width: t.width, text: '$' + t.text + '$', kind: 'mixed', letter_height_pt: xh, seed: seed + 31 + k, grow: false }));
       lines.push(`${where}: on page ${page + 1} at y = ${Math.round(Number(mk.y))}, ${chart.marks.length} pen lines and ${chart.writing.length} pieces of writing (listed with the answers at the end).`);
     });
     a.marks = marks;
@@ -627,7 +628,7 @@ function createTools(config) {
   }
 
   // ---- pen marks (fill_pdf `marks`) ---------------------------------------------------------------
-  const MARK_WORD = { circle: 'round', box: 'round', underline: 'under', strike: 'through', tick: 'on', cross: 'on' };
+  const MARK_WORD = { circle: 'round', box: 'round', underline: 'under', strike: 'through', tick: 'on', cross: 'on', scribble: 'over' };
   const r1m = (v) => (Math.round(v * 10) / 10).toFixed(1);
 
   /** Checks each mark, finds its target, draws it, pushes {box, placed} onto items and returns one report line per mark. Throws before anything is drawn if one is wrong. */
@@ -857,10 +858,11 @@ function createTools(config) {
         const prepared = [];
         const problems = [];
         const texProblems = [];
+        const memory = { usage: new Map(), wordUse: new Map() }; // the items are one page: a word pasted in one is not pasted again in the next
         for (const [i, item] of a.items.entries()) {
           const merged = Object.assign({}, shared, item);
           try {
-            const p = await prepare(merged);
+            const p = await prepare(merged, memory);
             prepared.push({ merged, p });
             if (p.missing.length) problems.push({ where: `item ${i + 1}`, missing: p.missing });
             if (p.unknown && p.unknown.length) texProblems.push({ where: `item ${i + 1}`, text: merged.text, unknown: p.unknown });
@@ -926,7 +928,7 @@ function createTools(config) {
               required: ['page', 'type'],
               properties: {
                 page: { type: 'integer', description: 'From 1.' },
-                type: { type: 'string', enum: Marks.TYPES.concat(['sign_chart']), description: 'circle: a loop round the target. tick: a check mark inside it. cross: an X inside it. underline: a line under it. strike: a line through it. box: a rectangle round it. arrow, line: from x1,y1 to x2,y2. sign_chart: a number line for a derivative test, drawn the way the person does on every such problem (arrow heads at both ends, a tick per critical number with the number under it, + or - over each piece): give x, y (the line), width, points and signs.' },
+                type: { type: 'string', enum: Marks.TYPES.concat(['sign_chart']), description: 'circle: a loop round the target. tick: a check mark inside it. cross: an X inside it. underline: a line under it. strike: a line through it. box: a rectangle round it. scribble: scribbled out (tight loops back and forth over it, as the person crosses out a mistake; aim it at a rectangle round a few words of your own writing). arrow, line: from x1,y1 to x2,y2. sign_chart: a number line for a derivative test, drawn the way the person does on every such problem (arrow heads at both ends, a tick per critical number with the number under it, + or - over each piece): give x, y (the line), width, points and signs.' },
                 points: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the critical numbers in order, as math ("-1", "0", "\\frac{\\pi}{6}"). Evenly spaced along the line.' },
                 signs: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the sign of the derivative on each piece, one more than points ("+", "-", "+"). Leave a piece empty with "".' },
                 label: { type: 'string', description: "sign_chart: optional name at the left end, as math (f' or f'')." },
@@ -991,7 +993,8 @@ function createTools(config) {
           return { w: v.width, h: v.height };
         });
         const charts = expandSignCharts(a, sizes);
-        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a) });
+        // memory: the answers are one page, so a recorded word or example used in one answer is avoided in the next (synth.remember)
+        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: { usage: new Map(), wordUse: new Map() } });
         const items = [];
         const report = [...charts];
         const problems = [];
@@ -3656,6 +3659,8 @@ module.exports = { createTools };
       if (!out.overflow || box.auto === false || xhPt <= floor + 1e-9) break;
       xhPt = Math.max(floor, xhPt * 0.93);
     }
+    // look.memory: the page remembers what this answer used (only the drawing kept: every pass above started from the same memory)
+    if (look && look.memory && out.layout.memory) Object.assign(look.memory, out.layout.memory);
     const lines = out.layout.baselines.length;
     out.wantXh = wantXh;
     out.lines = lines;
@@ -4162,18 +4167,24 @@ module.exports = { createTools };
    * A letter the writer has only a few examples of (a capital X, the E and L that open a line) comes out the same every time, whatever the
    * seed. A copy a little turned, stretched and sheared makes each use its own. Never the original (units are cached).
    */
-  function jitterUnit(u, rng) {
-    const rot = (rng() - 0.5) * 0.22;
-    const sx = 1 + (rng() - 0.5) * 0.12;
-    const sy = 1 + (rng() - 0.5) * 0.1;
-    const sh = (rng() - 0.5) * 0.12;
+  function jitterUnit(u, rng, amount) {
+    const k = amount === undefined ? 1 : amount;
+    const rot = (rng() - 0.5) * 0.22 * k * (k < 1 ? 0.5 : 1); // a digit turns less (about 2.5 degrees): it leans with its row
+    const sx = 1 + (rng() - 0.5) * 0.12 * k;
+    const sy = 1 + (rng() - 0.5) * 0.1 * k;
+    const sh = (rng() - 0.5) * 0.12 * k;
+    // and, for a digit (amount under 1), a slow bend through it, so two copies of one example differ in their curves, not only in
+    // their angle. Letters draw nothing more from the stream, so they are drawn as before.
+    const bend = k < 1 ? 0.045 * k : 0;
+    const ph = bend ? rng() * 6.283 : 0;
+    const ph2 = bend ? rng() * 6.283 : 0;
     const cx = (u.box.minX + u.box.maxX) / 2;
     const cy = (u.box.minY + u.box.maxY) / 2;
     const c = Math.cos(rot);
     const sn = Math.sin(rot);
     const map = (p) => {
-      const x = (p.x - cx) * sx;
-      const y = (p.y - cy) * sy;
+      const x = (p.x - cx) * sx + bend * Math.sin(2.1 * (p.y - cy) + ph);
+      const y = (p.y - cy) * sy + bend * Math.sin(2.3 * (p.x - cx) + ph2);
       return { ...p, x: cx + x * c - y * sn + sh * y, y: cy + y * c + x * sn };
     };
     const dir = (e) => {
@@ -4206,7 +4217,7 @@ module.exports = { createTools };
     let prev = null;
     const spans = []; // where each letter's ink starts and ends, along the word
     for (const ch of choices) {
-      const u = ch.thin && !ch.flip && !ch.accent ? jitterUnit(ch.unit, rng) : ch.flip ? turnedUnit(ch.unit) : ch.unit;
+      const u = ch.thin && !ch.flip && !ch.accent ? jitterUnit(ch.unit, rng, ch.thin) : ch.flip ? turnedUnit(ch.unit) : ch.unit;
       const sc = ch.scale;
       let conn = !!prev && prev.unit.exit.mid && u.entry.mid && prev.sc === 1 && sc === 1;
       // a little up and down from letter to letter (opts.bounce); a letter that carries on a recorded one keeps its lift
@@ -4466,7 +4477,10 @@ module.exports = { createTools };
     const choices = chooseUnits(style, chars, crng, ctx, use);
     if (!choices.length) return null;
     // a letter with only a few examples gets a little turn and stretch each time it is used
-    for (const c of choices) if (!c.flip && !c.accent && (style.byChar.get(c.unit.ch) || []).length <= 4 && /[A-Za-z]/.test(c.unit.ch)) c.thin = true;
+    for (const c of choices) if (!c.flip && !c.accent && (style.byChar.get(c.unit.ch) || []).length <= 4 && /[A-Za-z]/.test(c.unit.ch)) c.thin = 1;
+    // A digit is nearly always one of the writer's few single digits (four each in the user's data), so a page of working shows the
+    // same four 2s again and again, copies to the pixel. Each use gets a smaller turn, stretch and bend of its own.
+    for (const c of choices) if (!c.flip && !c.accent && !c.thin && /[0-9]/.test(c.unit.ch)) c.thin = 0.8;
     const arng = G.mulberry32((seed ^ 0x9e3779b9) >>> 0);
     const strokes = assemble(choices, style.liftGap, style.clearance, arng, { digit: style.digitClearance, dot: style.dotClearance, bounce: ctx.bounce, brng: ctx.bounce > 0 ? G.mulberry32((seed ^ 0x5bd1e995) >>> 0) : null });
     const spans = strokes.spans;
@@ -4722,6 +4736,7 @@ module.exports = { createTools };
     const R = style.rhythm && style.rhythm.learned ? style.rhythm : null;
     const k = R ? Math.min(3.5, Math.max(0, o.messiness / 0.3)) : 0;
     const ctx = { variation: o.variation, messiness: o.messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: !!o.fallbackGlyphs, rhythm: !!R, wordReuse: o.wordReuse, wordUse: new Map(), neat: 4 * o.neatness, bounce: o.bounce };
+    remember(ctx, o.memory);
     const xh = o.xh;
     const margin = o.margin != null ? o.margin : xh * 1.2;
     const lineH = o.lineHeight * xh;
@@ -4762,11 +4777,14 @@ module.exports = { createTools };
 
     // opts.hand: a line written by hand does not start exactly under the one before. Its own stream, so the letters do not change.
     const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
+    // and it rises a little to the right, as the owner's rows do on paper (1 to 2 degrees; y is down here, so up is negative)
+    const rise = () => (hrng && !o.snapLines ? -(0.012 + 0.01 * G.gaussian(hrng)) : 0); // not on printed ruled lines: it follows them
+    slope += rise();
     const newLine = () => {
       line++;
       x = margin + (hrng ? (hrng() * 2 - 1) * 0.35 * xh : 0);
       lineStart = x;
-      slope = pickSlope();
+      slope = pickSlope() + rise();
       wordOff = 0;
       liftState = 0;
       lastGap = null;
@@ -4969,10 +4987,22 @@ module.exports = { createTools };
     }
     const result = { width: o.width, height, strokes: strokesOut, words: wordsOut, missing: Array.from(ctx.missing), substituted: Array.from(ctx.substituted), baselines, xh, lineHeightPx: lineH };
     if (lineInk) result.lineInk = lineInk;
+    if (o.memory) result.memory = { usage: ctx.usage, wordUse: ctx.wordUse };
     return result;
   }
 
-  const api = { layout, redoLayout, MARK_OPEN, MARK_CLOSE, synthWord, chooseUnits, assemble, deform, checkText, glyphUnit, cutReturnStroke, accentStrokes };
+  /**
+   * opts.memory = {usage, wordUse}: what earlier pieces of writing on the same page used (the examples, and the recorded words pasted
+   * whole), so this one avoids them too. Each answer of a filled page used to start afresh, and "the" in thirty answer boxes was the
+   * same recorded "the" thirty times. Copied in, never changed here: the caller keeps the result's .memory of the drawing it keeps.
+   */
+  function remember(ctx, memory) {
+    if (!memory) return;
+    for (const [k, v] of memory.usage || []) ctx.usage.set(k, v);
+    for (const [k, v] of memory.wordUse || []) ctx.wordUse.set(k, v);
+  }
+
+  const api = { remember, layout, redoLayout, MARK_OPEN, MARK_CLOSE, synthWord, chooseUnits, assemble, deform, checkText, glyphUnit, cutReturnStroke, accentStrokes };
   root.HW = root.HW || {};
   root.HW.synth = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -5185,8 +5215,10 @@ module.exports = { createTools };
         out.push({ k: 'sp' });
       } else if (c === '\\') {
         if (s[i + 1] === '\\') {
-          out.push({ k: 'nl' });
-          i += 2;
+          // \\> : the next piece goes beside this row, not under it (side working, as the owner writes it)
+          if (s[i + 2] === '>') out.push({ k: 'nl', side: true });
+          else out.push({ k: 'nl' });
+          i += s[i + 2] === '>' ? 3 : 2;
         } else if (/[A-Za-z]/.test(s[i + 1] || '')) {
           let j = i + 1;
           while (j < s.length && /[A-Za-z]/.test(s[j])) j++;
@@ -5488,10 +5520,16 @@ module.exports = { createTools };
     }
 
     const lines = [];
+    let side = false;
     for (;;) {
-      lines.push(o.stack === false ? seq(false) : stackSlashes(seq(false)));
-      if (i < toks.length && toks[i].k === 'nl') i++;
-      else break;
+      const ln = o.stack === false ? seq(false) : stackSlashes(seq(false));
+      if (side) ln.side = true;
+      lines.push(ln);
+      side = false;
+      if (i < toks.length && toks[i].k === 'nl') {
+        side = !!toks[i].side;
+        i++;
+      } else break;
     }
     lines.unknown = Array.from(unknown);
     return lines;
@@ -5540,6 +5578,7 @@ module.exports = { createTools };
     const messiness = opts.messiness;
     // wordReuse: a word the writer recorded (dy, dx, x, 12) is written back from their own strokes, as in plain text
     const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map(), ids: [], runs: [], runNo: 0 }; // ids: the examples written, in order (a redo compares them)
+    Y.remember(ctx, opts.memory); // what earlier answers on the page used (synth.remember)
     const sample = Y.synthWord(style, 'x', G.mulberry32(1), { variation: 0, messiness: 0, usage: new Map(), missing: new Set(), rhythm: true });
     const ws = sample ? sample.strokes.flatMap((s) => s.pts.map((p) => p.w)).sort((a, b) => a - b) : [1.2];
     const PEN = ws[ws.length >> 1] || 1.2;
@@ -5808,9 +5847,10 @@ module.exports = { createTools };
     if (!n.sup && !n.sub && !n.primes) return box;
     const out = [];
     place(out, box, 0, 0);
-    const ssc = sc * 0.7;
+    // measured on the owner's homework: an exponent's digits are about the height of an x (0.55 to 0.6 of a full digit), not 0.7
+    const ssc = sc * 0.6;
     const sup = pre ? pre.sup : n.sup ? row(E, n.sup, ssc) : null;
-    const sub = pre ? pre.sub : n.sub ? row(E, n.sub, ssc) : null;
+    const sub = pre ? pre.sub : n.sub ? row(E, n.sub, sc * 0.65) : null;
     const primes = pre ? pre.primes : [];
     let x = box.w + 0.05 * sc;
     let w = box.w;
@@ -5929,7 +5969,10 @@ module.exports = { createTools };
       return { kind: 'run', box };
     }
     if (n.t === 'frac') {
-      const fs = sc * 0.88;
+      // A small fraction (1/2, 3/x, -4/3, 1/x^2) is written small: in the owner's homework the whole of a 1/2 is about one digit tall,
+      // so each part is about 0.6 of the writing round it. A fraction with more in it (3x^2+6x over 2\sqrt{...}) is near full size.
+      const small = (side) => side.length === 1 && ['run', 'sym'].includes(side[0].t) && String(side[0].s || side[0].c || '').length <= 2;
+      const fs = sc * (small(n.a) && small(n.b) ? 0.62 : 0.85);
       const a = row(E, n.a, fs);
       const b = row(E, n.b, fs);
       const w = Math.max(a.w, b.w) + 0.3 * sc;
@@ -6022,7 +6065,7 @@ module.exports = { createTools };
     const margin = o.margin != null ? o.margin : xh * 1.2;
     const tanS = Math.tan(style.slant + (o.slantDelta * Math.PI) / 180);
     const parsed = parse(text, { stack: o.slash !== 'inline' });
-    const lines = parsed.map((nodes) => row(E, nodes, 1));
+    const lines = parsed.map((nodes) => Object.assign(row(E, nodes, 1), nodes.side ? { side: true } : {}));
 
     const baselines = [];
     const strokes = [];
@@ -6034,9 +6077,39 @@ module.exports = { createTools };
     // opts.hand: rows placed by hand, not by a ruler. Each row after the first starts (or lines up) a little off, and leans a little.
     // From a stream of its own, so the letters are the same as without it.
     const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
+    // A row that is not lined up on an & wanders: on the owner's homework each step of working starts further right than the one
+    // before as they solve (x(1/2 + 1/x^2), then -1/2 = 1/x^2 four x-heights on, then -x^2 = 2 two more), now and then back to the left
+    // for a new start, and the gaps between rows vary. A walk: most of the last offset, plus about 0.9 x-heights on, give or take 1.6,
+    // kept inside the width it has. Rows lined up on & (the = under each other) stay lined up, a little off, as before.
+    const room = (ln) => Math.max(0, (o.width - 2 * margin) / xh - ln.w - 0.3);
+    let walk = 0;
+    let prevEnd = 0; // where the row above ends (x-heights from the margin), for a piece written beside it (\\>)
+    let rowDown = 0; // how far the row above (with any piece beside it) reaches under its baseline
+    const usable = (o.width - 2 * margin) / xh;
     lines.forEach((ln, i) => {
       const up = Math.max(ln.up, 1.7);
-      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (lines[i - 1].down + up + 1.0) * xh);
+      // \\> : beside the row above, a clear gap to its right, on about the same baseline, when there is room
+      const sideGap = ln.side && i > 0 ? 2.2 + (hrng ? hrng() * 1.5 : 0.5) : 0;
+      const beside = ln.side && i > 0 && prevEnd + sideGap + ln.w <= usable;
+      if (beside) {
+        const dy = hrng ? (hrng() - 0.3) * 0.8 * xh : 0; // a little lower, now and then a little higher
+        const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
+        const tilt = hrng ? 0.012 + 0.01 * G.gaussian(hrng) : 0;
+        const dx = prevEnd + sideGap;
+        for (const s of ln.strokes) {
+          strokes.push({
+            taperStart: s.taperStart,
+            taperEnd: s.taperEnd,
+            pts: s.pts.map((p) => ({ x: margin + (p.x + dx + p.y * tanS) * xh, y: base + dy - (p.y + tilt * p.x) * xh + drift, w: p.w })),
+          });
+        }
+        prevEnd = dx + ln.w;
+        rowDown = Math.max(rowDown, ln.down + dy / xh);
+        widest = Math.max(widest, prevEnd + Math.max(0, ln.up) * Math.abs(tanS));
+        return;
+      }
+      const loose = hrng && i > 0 ? hrng() * 0.9 * xh : 0; // a little more or less room under a row, as a hand leaves
+      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (rowDown + up + 0.6) * xh) + loose; // rows with small fractions sit close on their page
       baselines.push(base);
       const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
       const lined = aligned.length > 1 && ln.alignX !== undefined;
@@ -6044,8 +6117,12 @@ module.exports = { createTools };
       let tilt = 0;
       if (hrng) {
         const off = (hrng() * 2 - 1) * (lined ? 0.25 : 0.4);
-        if (i > 0) dx = Math.max(dx === 0 ? 0 : -0.25, dx + off);
-        tilt = 0.009 * G.gaussian(hrng); // about half a degree
+        if (i > 0 && lined) dx = Math.max(dx === 0 ? 0 : -0.25, dx + off);
+        else if (i > 0) {
+          walk = Math.min(room(ln), Math.max(-0.3, 0.7 * walk + 0.9 + 1.6 * G.gaussian(hrng)));
+          dx = walk;
+        }
+        tilt = 0.012 + 0.01 * G.gaussian(hrng); // rising about 0.7 degrees to the right, give or take 0.6: the owner's rows rise 1 to 2
       }
       for (const s of ln.strokes) {
         strokes.push({
@@ -6054,10 +6131,11 @@ module.exports = { createTools };
           pts: s.pts.map((p) => ({ x: margin + (p.x + dx + p.y * tanS) * xh, y: base - (p.y + tilt * p.x) * xh + drift, w: p.w })),
         });
       }
+      prevEnd = dx + ln.w;
+      rowDown = ln.down;
       widest = Math.max(widest, dx + ln.w + Math.max(0, ln.up) * Math.abs(tanS));
     });
-    const last = lines[lines.length - 1] || { down: 0 };
-    const height = (baselines.length ? baselines[baselines.length - 1] : margin) + (Math.max(last.down, 0.8) + 0.8) * xh + margin * 0.5;
+    const height = (baselines.length ? baselines[baselines.length - 1] : margin) + (Math.max(rowDown, 0.8) + 0.8) * xh + margin * 0.5;
     return {
       width: Math.max(o.width, widest * xh + 2 * margin),
       height,
@@ -6070,6 +6148,7 @@ module.exports = { createTools };
       xh,
       lineHeightPx: o.lineHeight * xh,
       runBoxes: [E.ctx.runs], // the runs written, in order, with the examples each used (redo)
+      memory: o.memory ? { usage: E.ctx.usage, wordUse: E.ctx.wordUse } : undefined,
     };
   }
 
@@ -6088,8 +6167,10 @@ module.exports = { createTools };
     return {
       strokes: box.strokes,
       w: box.w,
-      up: box.up,
-      down: box.down,
+      // a fraction counts as tall in a line of text even when a small one stays inside the usual reach: its denominator is a whole
+      // word's width of ink where descenders are, and with no room it touched the ascenders of the line under it
+      up: nodes.some((n) => n.t === 'frac') ? Math.max(box.up, 1.95) : box.up,
+      down: nodes.some((n) => n.t === 'frac') ? Math.max(box.down, 0.95) : box.down,
       lines: parsed.length,
       missing: Array.from(E.ctx.missing),
       unknown: parsed.unknown,
@@ -7280,7 +7361,7 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
 
   const G = typeof require !== 'undefined' ? __req("src/geometry.js") : root.HW.geometry;
 
-  const TYPES = ['circle', 'tick', 'cross', 'underline', 'strike', 'box', 'arrow', 'line'];
+  const TYPES = ['circle', 'tick', 'cross', 'underline', 'strike', 'box', 'arrow', 'line', 'scribble'];
   const ENGINE_XH = 34; // the engine's own letter height in layout pixels (sheet.js ENGINE_XH): K = xh / ENGINE_XH
   const DEFAULT_XH = 9.5;
 
@@ -7393,6 +7474,31 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
     return [along(x0, y + jit(rng, 0.08) * xh, x1, y + jit(rng, 0.15) * xh, rng, xh)];
   }
 
+  /**
+   * A word scribbled out, as the owner does on their homework: one stroke going back and forth over the rectangle in tight loops,
+   * left to right and back, two or three times, so the word under it cannot be read. A little past the ends, and not a neat block.
+   */
+  function scribble(m, rng, xh) {
+    const x0 = m.x - (0.15 + 0.2 * rng()) * xh;
+    const x1 = m.x + m.w + (0.1 + 0.2 * rng()) * xh;
+    const top = m.y - 0.1 * xh;
+    const bot = m.y + m.h + 0.1 * xh;
+    const passes = 3;
+    const pitch = (0.2 + 0.08 * rng()) * xh; // how far along each zig goes: tight, so the word under it is gone
+    const ctrl = [];
+    for (let k = 0; k < passes; k++) {
+      const n = Math.max(3, Math.ceil((x1 - x0) / pitch));
+      const ph = rng();
+      for (let i = 0; i <= n; i++) {
+        const t = i === 0 || i === n ? i / n : (i + ph - 0.5) / n; // every pass reaches both ends
+        const x = k % 2 === 0 ? x0 + (x1 - x0) * t : x1 - (x1 - x0) * t;
+        const up = i % 2 === 0;
+        ctrl.push([x + jit(rng, 0.08 * xh), (up ? top : bot) + jit(rng, 0.12 * (bot - top))]);
+      }
+    }
+    return [shape(ctrl, rng, { amp: 0.05 * xh, wave: 6, round: 1 })];
+  }
+
   /** A rectangle drawn round the target in one stroke: the corners are a little off and rounded, and the end overshoots the start. */
   function box(m, rng, xh) {
     const p = 0.3 * xh + 0.5;
@@ -7462,7 +7568,7 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
     }
     need(m, ['x', 'y', 'w', 'h']);
     if (!(m.w > 0 && m.h > 0)) throw new Error(`mark of type ${m.type} needs a width and height above 0`);
-    const f = { circle, tick, cross, underline, strike, box }[m.type];
+    const f = { circle, tick, cross, underline, strike, box, scribble }[m.type];
     return { type: m.type, strokes: f(m, rng, xh) };
   }
 
@@ -7528,7 +7634,7 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
       { type: 'arrow', x1: mid, y1: y, x2: x + w, y2: y },
       ...xs.map((px) => ({ type: 'line', x1: px, y1: y - 0.6 * h, x2: px + 0.05 * h, y2: y + 0.6 * h })),
     ];
-    const writing = points.map((t, k) => ({ text: t, x: xs[k] - est(t) / 2, line_y: y + 3.6 * h, width: est(t) + 3 * h }));
+    const writing = points.map((t, k) => ({ text: t, x: xs[k] - est(t) / 2, line_y: y + 3.1 * h, width: est(t) + 3 * h }));
     const edges = [x + 1.2 * h, ...xs, x + w - 1.2 * h];
     signs.forEach((t, k) => {
       if (t) writing.push({ text: t, x: (edges[k] + edges[k + 1]) / 2 - est(t) / 2, line_y: y - 0.9 * h, width: est(t) + 2 * h });
