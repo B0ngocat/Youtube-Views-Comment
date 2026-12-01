@@ -269,7 +269,7 @@ test('fill_pdf says when text matches more than once, and nth picks one', async 
 
 test('fill_pdf with marks and answers draws both and reports both', async () => {
   const pdf = await quiz();
-  const res = await call('fill_pdf', { pdf, answers: [{ page: 1, x: 30, y: 60, width: 300, height: 20, text: 'the quick fox' }], marks: [{ page: 1, type: 'strike', text: 'Agree' }] });
+  const res = await call('fill_pdf', { pdf, answers: [{ page: 1, x: 30, y: 60, width: 300, height: 20, text: 'the quick fox', same_size: true }], marks: [{ page: 1, type: 'strike', text: 'Agree' }] });
   assert.ok(!res.result.isError, textOf(res));
   const t = textOf(res);
   assert.match(t, /answer 1 \(page 1\): written at 9\.5 pt/);

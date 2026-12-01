@@ -86,7 +86,7 @@ test('fill_pdf honours the seed of each answer; without one each answer has its 
   assert.notEqual(seven, none, 'seed 7 is another take');
   assert.notEqual(await ink({ seed: 0 }), await ink({ seed: 1 }), 'seed 0 is a seed of its own, not a 1');
   assert.equal(await ink({ seed: 7 }), seven, 'the same seed is the same writing');
-  const r = await fill([{ page: 1, x: 72, y: 100, width: 400, height: 40, text: 'the quick brown fox', seed: 7 }]);
+  const r = await fill([{ page: 1, x: 72, y: 100, width: 400, height: 40, text: 'the quick brown fox', seed: 7, same_size: true }]);
   assert.match(textOf(r.r), /written at 9\.5 pt \(seed 7\)/, 'the report says the seed was used');
   const plain = await fill([{ page: 1, x: 72, y: 100, width: 400, height: 40, text: 'the quick brown fox' }]);
   assert.match(textOf(plain.r), /\(own seed \d+\)/, 'and says it chose one when none was given');
@@ -339,4 +339,31 @@ test('a page that is a picture and much bigger than paper: inspect_pdf and fill_
   assert.match(textOf(r), /Page 1 has no text layer/);
   const sized = await call('fill_pdf', { pdf: big, out: path.join(tmp, 'slide-out2.pdf'), answers: [{ page: 1, x: 100, y: 100, width: 600, text: 'the quick fox', letter_height_pt: 16 }] });
   assert.doesNotMatch(textOf(sized), /times a letter page/, 'no size note once a size is given');
+});
+
+test('each answer is written a little bigger or smaller than asked (from its seed, at most 10%); same_size keeps it exact', async () => {
+  const answers = [100, 160, 220, 280, 340, 400].map((y) => ({ page: 1, x: 72, y, width: 400, height: 40, text: 'the fox' }));
+  const sizes = (r) => Array.from(textOf(r).matchAll(/written at ([\d.]+) pt/g)).map((m) => Number(m[1]));
+  const varied = sizes((await fill(answers)).r);
+  assert.equal(varied.length, 6);
+  assert.ok(varied.every((v) => v >= 9.5 * 0.9 - 0.01 && v <= 9.5 * 1.1 + 0.01), varied.join(' '));
+  assert.ok(new Set(varied).size >= 3, 'not all the same: ' + varied.join(' '));
+  assert.deepEqual(sizes((await fill(answers)).r), varied, 'the same page twice is the same');
+  assert.ok(sizes((await fill(answers.map((a) => Object.assign({ same_size: true }, a)))).r).every((v) => v === 9.5));
+});
+
+test('a document filled in two calls: the second carries on from the first (its memory is saved next to the PDF it wrote)', async () => {
+  const first = await fill([{ page: 1, x: 72, y: 100, width: 400, height: 40, text: 'the quick fox' }]);
+  const mem = JSON.parse(fs.readFileSync(first.dest + '.hw-memory.json', 'utf8'));
+  assert.equal(mem.kind, 'handwriting-page-memory');
+  assert.ok(mem.usage.length > 0 && typeof mem.samples === 'string', 'example ids and the samples hash, nothing else');
+  assert.ok(!JSON.stringify(mem).includes('pts'), 'no strokes in it');
+  const dest2 = path.join(tmp, 'second.pdf');
+  const second = await call('fill_pdf', { pdf: first.dest, out: dest2, answers: [{ page: 1, x: 72, y: 300, width: 400, height: 40, text: 'the lazy dog' }] });
+  assert.match(textOf(second), /Carried on from f-\d+\.pdf\.hw-memory\.json/);
+  const mem2 = JSON.parse(fs.readFileSync(dest2 + '.hw-memory.json', 'utf8'));
+  const total = (m) => m.usage.reduce((a, [, n]) => a + n, 0);
+  assert.ok(total(mem2) > total(mem), 'the second memory holds both calls');
+  const fresh = await call('fill_pdf', { pdf: await sheet(), out: path.join(tmp, 'third.pdf'), answers: [{ page: 1, x: 72, y: 300, width: 400, height: 40, text: 'the lazy dog' }] });
+  assert.ok(!/Carried on/.test(textOf(fresh)), 'a PDF with no memory next to it starts afresh');
 });

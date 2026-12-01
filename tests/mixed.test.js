@@ -20,14 +20,14 @@ const pstyle = S.buildStyle(corpus('print').raws.map((r, i) => writeWord(r.text,
 
 const T = 'the quick brown fox jumps over the lazy dog, and then we went home. Hello world 12 times!\nsecond paragraph here';
 const PLAIN = [
-  ['cursive', T, { seed: 1 }, 'be381e271b7e0cd1'],
-  ['cursive', T, { seed: 7, width: 500 }, '7d9574f5e7d8c289'],
+  ['cursive', T, { seed: 1 }, '9f90d7ce47f32d6a'],
+  ['cursive', T, { seed: 7, width: 500 }, '792e20376007a5ad'],
   ['cursive', T, { seed: 3, bounce: 0 }, '9a7759f85b5c53b6'],
-  ['print', T, { seed: 2 }, '0ac1d25e2cd88f6d'],
+  ['print', T, { seed: 2 }, '349b6ab0c80d9565'],
   ['print', T, { seed: 9, width: 400, bounce: 0, messiness: 0.6 }, '44240b4722a27b34'],
-  ['print', 'my box with five dozen jugs', { seed: 4, neatness: 1, wordSpacing: 1.3, bounce: 3 }, '83adbe6a085b5a3c'],
-  ['cursive', 'how vexingly quick daft zebras jump', { seed: 5, variation: 0.9, slantDelta: 5, wordReuse: 0.8 }, '6f8f1e6dcb3612fb'],
-  ['print', 'the lazy dog, then home.', { seed: 11, xh: 20, lineHeight: 2.5, width: 300 }, '734aca4112fd16cc'],
+  ['print', 'my box with five dozen jugs', { seed: 4, neatness: 1, wordSpacing: 1.3, bounce: 3 }, '642f7cdb57e4d623'],
+  ['cursive', 'how vexingly quick daft zebras jump', { seed: 5, variation: 0.9, slantDelta: 5, wordReuse: 0.8 }, '488476c27328db6e'],
+  ['print', 'the lazy dog, then home.', { seed: 11, xh: 20, lineHeight: 2.5, width: 300 }, 'c81bb46f8e1dac7b'],
 ];
 const MATH = [
   ['print', 'x^2 + \\frac{a}{b} = \\sqrt{y}', { seed: 1 }, '1aee9a85e9016a4b'],

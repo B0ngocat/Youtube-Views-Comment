@@ -359,3 +359,35 @@ test('the same digit example used twice on a page is not the same ink twice (tur
     assert.ok(mean < 0.15, `but only a little: ${mean.toFixed(3)}`);
   }
 });
+
+test('letters wander up and down a little inside a word (bounce), from the bounce\'s own stream, and never far', () => {
+  const st = corpus('print').style;
+  const SMALL = /^[acemnorsuvwxz]$/;
+  const bottoms = (bounce) => {
+    const dev = [];
+    for (const [k, t] of ['saucers', 'commons', 'museums', 'caravans', 'wanders', 'evenness'].entries()) {
+      const l = Y.layout(st, t, { xh: 34, width: 3000, seed: k + 1, wordReuse: 0, bounce });
+      const w = l.words[0];
+      const pts = l.strokes.flatMap((s) => s.pts);
+      const b = [];
+      Array.from(t).forEach((ch, i) => {
+        if (!SMALL.test(ch) || !w.spans[i]) return;
+        const [lo, hi] = w.spans[i];
+        const ys = pts.filter((p) => p.x >= lo + 0.2 * (hi - lo) && p.x <= hi - 0.2 * (hi - lo)).map((p) => p.y);
+        if (ys.length) b.push(Math.max(...ys) / 34);
+      });
+      const m = b.slice().sort((x, y) => x - y)[b.length >> 1];
+      dev.push(...b.map((v) => v - m));
+    }
+    return dev;
+  };
+  const sd = (a) => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length);
+  const still = sd(bottoms(0));
+  const moving = sd(bottoms(1.5));
+  assert.ok(moving > still + 0.06, `bounce 1.5: ${moving.toFixed(3)} x-heights round the word's line, against ${still.toFixed(3)} with none`);
+  const far = Math.max(...bottoms(1.5).map(Math.abs));
+  assert.ok(far < 0.45, 'never far at the default: ' + far.toFixed(2));
+  // which letters are chosen does not depend on it
+  const ids = (b) => Y.layout(st, 'saucers commons', { xh: 34, width: 3000, seed: 2, bounce: b }).words.map((w) => w.ids.join());
+  assert.deepEqual(ids(1.5), ids(0));
+});

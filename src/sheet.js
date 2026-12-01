@@ -117,7 +117,7 @@
       const right = (b.maxX - moved.dx) * K;
       const bottom = (b.maxY - dy) * K;
       const tooWide = right > box.w + 1;
-      const tooTall = bottom > h + (oneLine ? 0.7 * xhPt : 1);
+      const tooTall = bottom > h + (oneLine ? 0.9 * xhPt : 1); // descenders cross the line; letters also wander up to 0.2 x-heights in a word
       return { layout: lay, K, xhPt, dx: moved.dx, dy, overflow: tooWide || tooTall, tooWide, tooTall, bottom, h, missing: lay.missing || [], substituted: lay.substituted || lay.standIns || [], unknown: lay.unknown || [] };
     }
 

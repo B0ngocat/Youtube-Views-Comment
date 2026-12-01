@@ -22,6 +22,7 @@ const { renderPng } = require('./raster');
 const { isSealed, unseal } = require('./sealed');
 const Notability = require('../src/notability');
 const Marks = require('../src/marks');
+const G = require('../src/geometry');
 const Anchors = require('./anchors');
 const Placing = require('./placing');
 const PDF = !globalThis.__HW_NO_PDF__;
@@ -112,8 +113,47 @@ function createTools(config) {
       built = { style: S.buildStyle(words), words: words.length };
       writeCache(key, built);
     }
-    cache = { mtime: stamp2, at: Date.now(), style: built.style, words: built.words };
+    cache = { mtime: stamp2, at: Date.now(), style: built.style, words: built.words, key };
     return cache;
+  }
+
+  /**
+   * The letter height an answer is written at: a little off the one asked for, from its own seed (about 6%, at most 10%). Every answer
+   * on an AI's page was exactly 7.5 pt; on the owner's own pages one row of working has 8 pt digits and the next 12.
+   */
+  function sizeVary(xhPt, seed) {
+    const g = G.gaussian(G.mulberry32(((Number(seed) || 0) ^ 0x3c6ef372) >>> 0));
+    return Math.round(xhPt * Math.max(0.9, Math.min(1.1, 1 + 0.06 * g)) * 100) / 100;
+  }
+
+  // ---- what earlier answers of the same document used (synth.remember), kept between calls --------------------------------
+  // A document filled in several calls (page 1, then page 2 on the filled file) pasted the same recorded "the" again in each call,
+  // because each call started afresh. fill_pdf saves the page's memory next to the PDF it writes (<out>.hw-memory.json: example ids
+  // and how often each was used, no strokes) and reads it back when that PDF is the input of the next call. It is only used with the
+  // same handwriting (the samples' hash is in it).
+  const MEMORY_EXT = '.hw-memory.json';
+  function readMemory(pdfPath, loaded) {
+    const fresh = { usage: new Map(), wordUse: new Map() };
+    try {
+      const m = JSON.parse(fs.readFileSync(pdfPath + MEMORY_EXT, 'utf8'));
+      if (m.samples !== loaded.key) return { memory: fresh, note: null };
+      const byId = new Map();
+      for (const list of loaded.style.wholeWords ? loaded.style.wholeWords.values() : []) for (const w of list) if (w.units && w.units[0]) byId.set(String(w.units[0].id).split(':')[0], w);
+      for (const [k, v] of m.usage || []) fresh.usage.set(k, v);
+      for (const [k, v] of m.wordUse || []) if (byId.has(k)) fresh.wordUse.set(byId.get(k), v);
+      return { memory: fresh, note: `Carried on from ${path.basename(pdfPath + MEMORY_EXT)}: what earlier calls wrote on this document is not pasted again.` };
+    } catch {
+      return { memory: fresh, note: null };
+    }
+  }
+  function writeMemory(pdfPath, memory, loaded) {
+    const wordUse = [];
+    for (const [w, v] of memory.wordUse) if (w && w.units && w.units[0]) wordUse.push([String(w.units[0].id).split(':')[0], v]);
+    try {
+      fs.writeFileSync(pdfPath + MEMORY_EXT, JSON.stringify({ kind: 'handwriting-page-memory', samples: loaded.key, usage: Array.from(memory.usage), wordUse }));
+    } catch {
+      // only a nicety: the PDF is what matters
+    }
   }
 
   const clampNum = (v, lo, hi, d) => (Number.isFinite(Number(v)) && v !== null && v !== undefined ? Math.max(lo, Math.min(hi, Number(v))) : d);
@@ -778,6 +818,7 @@ function createTools(config) {
                 letter_height_pt: { type: 'number' },
                 seed: { type: 'integer', description: 'A whole number from 0 up. Without one, each answer gets its own seed from where it sits on the page, so no two answers open alike (the report says which). Another number is another take of this answer (other examples of each letter and digit): use it to re-roll a digit that came out badly. If a digit has only one or two clean examples the report says so: another seed can give the same one again.' },
                 redo: REDO_SCHEMA,
+                same_size: { type: 'boolean', description: 'true: write this answer at exactly letter_height_pt. By default each answer is written a little bigger or smaller (about 6%, at most 10%, from its seed), as a hand does from one answer to the next; the report gives the size used.' },
                 stagger: { type: 'boolean', description: 'true: start this answer a little in from the left (differently on every answer, the right edge stays), so answers do not all start on one vertical line.' },
                 shrink_to_fit: { type: 'boolean', description: 'Last resort when wrapping and growing are not enough: make the letters smaller, down to min_size_ratio. Default true. false: never shrink (it wraps and grows, and reports DOES NOT FIT if that is not enough).' },
                 min_size_ratio: { type: 'number', description: 'The smallest the letters may be made, as a fraction of letter_height_pt (or the default 9.5 pt). Default 0.8, 0.3 at the lowest. Anything smaller than the size asked for is reported.' },
@@ -789,7 +830,8 @@ function createTools(config) {
         },
       },
       async run(a) {
-        const { style } = await load();
+        const loaded = await load();
+        const { style } = loaded;
         const bytes = readPdf(a.pdf);
         if (a.answers === undefined || a.answers === null) a.answers = [];
         if (!Array.isArray(a.answers)) throw new Error('answers must be a list of answers.');
@@ -802,8 +844,10 @@ function createTools(config) {
           return { w: v.width, h: v.height };
         });
         const charts = expandSignCharts(a, sizes);
-        // memory: the answers are one page, so a recorded word or example used in one answer is avoided in the next (synth.remember)
-        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: { usage: new Map(), wordUse: new Map() } });
+        // memory: the answers are one page, so a recorded word or example used in one answer is avoided in the next (synth.remember),
+        // and earlier calls on the same document count too (readMemory)
+        const carried = readMemory(path.resolve(a.pdf), loaded);
+        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: carried.memory });
         const items = [];
         const report = [...charts];
         const problems = [];
@@ -829,6 +873,7 @@ function createTools(config) {
           const { h, y } = pl;
           const kind = kindOf(ans);
           const box = { page, x: pl.x, y, w: pl.width, h, lineStep: pl.step || undefined, text: ans.text, kind, xhPt: ans.letter_height_pt ? clampNum(ans.letter_height_pt, 4, 40, XH0) : XH0, seed: ans.seed === undefined || ans.seed === null || ans.seed === '' ? placeSeed(page, pl.x, y, ans.text) : seedOf(ans.seed, where).seed, auto: ans.shrink_to_fit !== false, minRatio: clampNum(ans.min_size_ratio, 0.3, 1, 0.8) };
+          if (ans.same_size !== true) box.xhPt = sizeVary(box.xhPt, box.seed);
           if (ans.redo !== undefined) box.redo = redoOf(ans.redo, where, kind);
           if (ans.stagger === true || a.stagger === true) {
             // start a little in from the left, differently on every answer, and keep the right edge where it was
@@ -896,6 +941,8 @@ function createTools(config) {
         if (path.resolve(a.pdf) === dest) throw new Error('out is the same file as pdf. Choose another name; the original is never overwritten.');
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.writeFileSync(dest, out);
+        writeMemory(dest, look.memory, loaded);
+        if (carried.note) report.push(carried.note);
         let noteLine = '';
         if (a.notability) {
           const noteDest = dest.replace(/\.pdf$/i, '') + '.note';

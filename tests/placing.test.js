@@ -405,7 +405,7 @@ async function tallCase(pitch, text, n) {
   for (let k = 0; k < n; k++) pg.drawLine({ start: { x: 130, y: H - (62 + k * pitch) }, end: { x: 380, y: H - (62 + k * pitch) }, thickness: 0.8, color: PDFLib.rgb(0, 0, 0) });
   const pdf = path.join(tmp, 'tall-' + pitch + '-' + n + '.pdf');
   fs.writeFileSync(pdf, await doc.save());
-  const r = await fill({ pdf, on_missing: 'fallback', answers: [ans({ after_text: '7.', kind: 'mixed', text })] });
+  const r = await fill({ pdf, on_missing: 'fallback', answers: [ans({ after_text: '7.', kind: 'mixed', text, same_size: true })] });
   assert.ok(!r.result.isError, textOf(r));
   // only the first word of each line (left of the fraction), so the fraction's hanging denominator does not blur line 1
   const lines = linesOf((await inkPoints(textOf(r).match(/Saved (\S+)/)[1], 1)).filter((p) => p.x < 150), 2.5);

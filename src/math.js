@@ -935,7 +935,11 @@
     let prevEnd = 0; // where the row above ends (x-heights from the margin), for a piece written beside it (\\>)
     let rowDown = 0; // how far the row above (with any piece beside it) reaches under its baseline
     const usable = (o.width - 2 * margin) / xh;
-    lines.forEach((ln, i) => {
+    lines.forEach((ln0, i) => {
+      // with hand, each row is written a little bigger or smaller (about 7%, at most 12%), as the owner's rows are: 8 to 12 pt digits
+      // on one page. Scaled about its own baseline and left edge, before it is placed.
+      const rs = hrng && i > 0 ? Math.exp(Math.max(-0.12, Math.min(0.12, 0.07 * G.gaussian(hrng)))) : 1;
+      const ln = rs === 1 ? ln0 : Object.assign({}, ln0, { w: ln0.w * rs, up: ln0.up * rs, down: ln0.down * rs, alignX: ln0.alignX === undefined ? undefined : ln0.alignX * rs, strokes: ln0.strokes.map((st) => Object.assign({}, st, { pts: st.pts.map((p) => ({ x: p.x * rs, y: p.y * rs, w: p.w })) })) });
       const up = Math.max(ln.up, 1.7);
       // \\> : beside the row above, a clear gap to its right, on about the same baseline, when there is room
       const sideGap = ln.side && i > 0 ? 2.2 + (hrng ? hrng() * 1.5 : 0.5) : 0;

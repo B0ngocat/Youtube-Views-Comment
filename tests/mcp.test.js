@@ -140,7 +140,7 @@ test('fill_pdf writes the answers in, reports each one and leaves the original a
   const res = await call('fill_pdf', {
     pdf,
     answers: [
-      { page: 1, x: 72, line_y: 192, width: 468, text: 'the quick fox jumps' },
+      { page: 1, x: 72, line_y: 192, width: 468, text: 'the quick fox jumps', same_size: true },
       { page: 2, x: 72, y: 150, width: 300, height: 60, text: String.raw`x = \frac{a}{b}`, kind: 'math' },
       { page: 1, x: 72, y: 300, width: 120, height: 20, text: 'the quick brown fox jumps over the lazy dog and the five dozen liquor jugs' },
     ],

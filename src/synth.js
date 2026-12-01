@@ -451,13 +451,19 @@
     const joins = []; // where letters were bridged (kept so tests can check the joins are smooth)
     const marks = [];
     let prev = null;
+    let wander = 0; // opts.bounce: the slow up and down along the word (see ly)
     const spans = []; // where each letter's ink starts and ends, along the word
     for (const ch of choices) {
       const u = ch.thin && !ch.flip && !ch.accent ? jitterUnit(ch.unit, rng, ch.thin) : ch.flip ? turnedUnit(ch.unit) : ch.unit;
       const sc = ch.scale;
       let conn = !!prev && prev.unit.exit.mid && u.entry.mid && prev.sc === 1 && sc === 1;
-      // a little up and down from letter to letter (opts.bounce); a letter that carries on a recorded one keeps its lift
-      const ly = !gaps || !gaps.bounce ? 0 : prev && prev.sc === 1 && sc === 1 && !u.turned && !prev.unit.turned && !u.jittered && !prev.unit.jittered && prev.unit.wid === u.wid && u.idx === prev.unit.idx + 1 ? prev.ly : (gaps.brng() * 2 - 1) * 0.03 * gaps.bounce;
+      // a little up and down from letter to letter (opts.bounce); a letter that carries on a recorded one keeps its lift.
+      // Measured on the owner's own words: the bottoms of their x-height letters wander 0.16 x-heights round the word's line, cut
+      // letters put side by side only 0.09 (each sits on its own word's fitted baseline). So on top of the small jump, a slow wander
+      // (AR 0.5, 0.12 x-heights at bounce 1.5) from the bounce's own stream: which letters are chosen never changes.
+      const carried = prev && prev.sc === 1 && sc === 1 && !u.turned && !prev.unit.turned && !u.jittered && !prev.unit.jittered && prev.unit.wid === u.wid && u.idx === prev.unit.idx + 1;
+      if (gaps && gaps.bounce && !carried) wander = Math.max(-0.15, Math.min(0.15, 0.5 * wander + 0.866 * 0.08 * gaps.bounce * G.gaussian(gaps.brng))); // its tails would reach the next line
+      const ly = !gaps || !gaps.bounce ? 0 : carried ? prev.ly : wander + (gaps.brng() * 2 - 1) * 0.03 * gaps.bounce;
       const natural = !!prev && prev.sc === 1 && sc === 1 && !u.turned && !prev.unit.turned && !u.jittered && !prev.unit.jittered && prev.unit.wid === u.wid && u.idx === prev.unit.idx + 1;
       let tx;
       let bridged = null;
@@ -1141,7 +1147,7 @@
     // nothing beyond the usual reach (ascenders up to 1.9 x-heights, descenders down to 0.9) gets none, so plain text is unchanged.
     const NORMAL_UP = 1.9;
     const NORMAL_DOWN = 0.9;
-    const GAP = 0.35;
+    const GAP = 0.5; // letters now wander up and down a little inside their words (assemble), so a little more than 0.35
     let lineInk = null;
     if (reachUp.length || reachDown.length) {
       const shift = [];

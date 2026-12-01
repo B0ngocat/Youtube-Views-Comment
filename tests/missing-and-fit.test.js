@@ -218,11 +218,11 @@ test('fill_pdf reports whether each answer was fitted as it is, wrapped, grown o
   const r = await call('fill_pdf', {
     pdf,
     answers: [
-      { page: 1, x: 72, y: 100, width: 300, height: 30, text: 'the fox' },
-      { page: 1, x: 72, y: 200, width: 150, height: 20, text: LONG },
-      { page: 1, x: 72, y: 400, width: 150, height: 20, text: LONG, max_height: 60 },
-      { page: 1, x: 72, y: 500, width: 150, height: 20, text: LONG, grow: false, min_size_ratio: 0.8 },
-      { page: 2, x: 72, y: 100, width: 40, height: 20, text: 'extraordinarily' },
+      { page: 1, x: 72, y: 100, width: 300, height: 30, text: 'the fox', same_size: true },
+      { page: 1, x: 72, y: 200, width: 150, height: 20, text: LONG, same_size: true },
+      { page: 1, x: 72, y: 400, width: 150, height: 20, text: LONG, max_height: 60, same_size: true },
+      { page: 1, x: 72, y: 500, width: 150, height: 20, text: LONG, grow: false, min_size_ratio: 0.8, same_size: true },
+      { page: 2, x: 72, y: 100, width: 40, height: 20, text: 'extraordinarily', same_size: true },
     ],
   });
   assert.ok(!r.result.isError, textOf(r));

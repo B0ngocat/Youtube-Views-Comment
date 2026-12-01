@@ -216,8 +216,23 @@ Looking like THEIR page, not a generated one. Before you fill a worksheet, ask f
        beside its row with \\> instead of \\:  "x(1/2 - 1/x^2) = 0 \\ x = 0, \\> 1/2 = 1/x^2 \\ x^2 = 2". Split a problem
        into two or three answers placed in different parts of the box (the working at the left, a side calculation or the chart
        to the right, the conclusion near the chart with an arrow mark pointing at it), not one block.
+     - The printed question is never touched. They circle part of it (the "ln x" of a function, a word that matters), put a
+       small mark or doodle next to it, and mark up printed graphs (a point circled, a line drawn along a piece, an arrow to where
+       the graph turns). Use circle and underline marks aimed at printed text ("text": "ln x"), and line, arrow and circle marks
+       at positions on a graph. A light touch: one or two marks on a question, not on every one.
+     - Their habits, not yours. Copy how THEY write, from a page they did by hand (ask for one if you have none): they write
+       "0 = 3(t - 7)(t + 1)" with the 0 on the left when they set something to zero; "Inc" and "Dec" with intervals joined by
+       \cup; "v(t) = ..." restated before working on it; they circle the final answer when the sheet asks for one, and cross off
+       the numbers they used in a number bank (strike or cross marks). Do not bring in habits of your own ("Therefore",
+       "Step 1", "Der:", boxed answers, full stops after equations).
+     - Too much writing. Their working is short: only the steps they would really write, nothing explained unless the question
+       says "explain" or "justify", and big blank spaces left in the box. If a step is obvious to them, leave it out.
+     - Every answer the same size. Each answer is now written a little bigger or smaller by itself (about 6%; same_size: true
+       turns it off for one answer), and rows of hand-placed math differ a little too. Their conclusions are a bit bigger than
+       their working: give a final answer's letter_height_pt about 15% more than the working's.
      - Since Dec 1 the engine also: avoids pasting the same recorded word or example in two answers of one fill_pdf or write_batch
-       call (so give a page's answers in ONE call), varies every copy of a digit a little, writes small fractions (1/2, x/2) and
+       call (so give a page's answers in ONE call; when a document is filled in several calls, give each call the PDF the last
+       one saved: its memory is in <that pdf>.hw-memory.json and is carried on), varies every copy of a digit a little, writes small fractions (1/2, x/2) and
        exponents at the size they write them, and lets rows written by hand rise slightly to the right as theirs do.
   Then look at your page and theirs side by side again before handing it over.
 

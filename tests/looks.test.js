@@ -266,3 +266,17 @@ test('fill_pdf writes a long answer (pdf-lib ran out of stack on one path of 250
   assert.equal(pieces.join(''), d);
   assert.ok(pieces.every((p) => p.startsWith('M') && p.length <= 20000 + 5000));
 });
+
+test('hand: each row of math is written a little bigger or smaller, the first as asked', () => {
+  const t = Array.from({ length: 8 }, () => 'y = 2').join(' \\\\ ');
+  const heights = (l) => l.baselines.map((b) => {
+    const ys = l.strokes.filter((st) => Math.abs(st.pts[0].y - b) < 1.2 * 34).flatMap((st) => st.pts.map((p) => p.y));
+    return Math.max(...ys) - Math.min(...ys);
+  });
+  const ruler = heights(M.layout(tight, t, Object.assign({}, O, { seed: 4 })));
+  const hand = heights(M.layout(tight, t, Object.assign({}, O, { seed: 4, hand: true })));
+  const ratio = hand.map((h, i) => h / ruler[i]);
+  assert.ok(Math.abs(ratio[0] - 1) < 0.03, 'the first row is the size asked for: ' + ratio[0].toFixed(3));
+  assert.ok(ratio.every((r) => r > 0.85 && r < 1.17), ratio.map((r) => r.toFixed(2)).join(' '));
+  assert.ok(Math.max(...ratio) - Math.min(...ratio) > 0.05, 'and they differ: ' + ratio.map((r) => r.toFixed(2)).join(' '));
+});

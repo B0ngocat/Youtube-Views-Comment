@@ -9,3 +9,4 @@ my-handwriting*.json
 .handwriting-cache/
 # the chat's rooms, when talking/server.js keeps them in files
 talking-data/
+*.hw-memory.json
