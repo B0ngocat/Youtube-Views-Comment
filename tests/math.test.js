@@ -219,3 +219,16 @@ test('an exponent is about 0.6 of the writing it sits on', () => {
   const r = (Math.max(...ys) - Math.min(...ys)) / hb;
   assert.ok(r > 0.45 && r < 0.68, 'the exponent x is ' + r.toFixed(2) + ' of the x under it');
 });
+
+test('\\\\> puts the next piece beside the row above (side working), and under it when there is no room', () => {
+  const t = 'x = 0 \\\\> y = n \\\\ z = n';
+  const wide = lay(t, { width: 900 });
+  assert.equal(wide.baselines.length, 2, 'two rows: the piece after \\\\> shares the first');
+  const xs = (l) => l.strokes.map((st) => Math.min(...st.pts.map((p) => p.x)));
+  const plain = lay('x = 0 \\\\ y = n \\\\ z = n', { width: 900 });
+  assert.equal(plain.baselines.length, 3);
+  assert.ok(Math.max(...xs(wide)) > Math.max(...xs(plain)) + 2 * 34, 'it is written to the right');
+  const narrow = lay(t, { width: 6 * 34 + 2 * 34 * 1.2 });
+  assert.equal(narrow.baselines.length, 3, 'no room beside: it goes under, as a hand would');
+  assert.deepEqual(M.parse('a \\\\> b').length, 2);
+});

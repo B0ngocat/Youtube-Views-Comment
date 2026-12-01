@@ -50,7 +50,7 @@ function run(dir, args) {
 
 test('the built file has no reference to the rest of the project', () => {
   const code = build({});
-  assert.ok(code.length < 400 * 1024, 'small: ' + code.length);
+  assert.ok(code.length < 450 * 1024, 'small: ' + code.length); // the engine alone; the PDF libraries (2 MB) are checked for below
   assert.ok(!/require\(['"]\.{1,2}\//.test(code), 'no relative requires are left');
   assert.ok(!code.includes('pdfjsWorker') && !code.includes('PDFPageLeaf'), 'the PDF libraries are not in the small build');
 });

@@ -102,10 +102,34 @@ test('hand: rows of math start and line up a little off and lean a little, and t
   // the first row is where it was
   const firstRow = M.layout(tight, 'f(x) = 3(x+1)', O).strokes.length;
   assert.ok(Math.abs(Math.min(...xs(hand.strokes.slice(0, firstRow))) - Math.min(...xs(ruler.strokes.slice(0, firstRow)))) < 1e-6);
-  // every other row moved by no more than 0.4 x-heights sideways
+  // the rows lined up on & move no more than 0.4 x-heights sideways (the = signs stay under each other)
+  const rowOf = (k) => (k < firstRow ? 0 : k < M.layout(tight, 'f(x) &= 3(x+1) \\\\ &= 3x+3', O).strokes.length ? 1 : 2);
   const moved = hand.strokes.map((s, i) => s.pts[0].x - ruler.strokes[i].pts[0].x);
-  assert.ok(moved.every((d) => Math.abs(d) <= 0.45 * 34), 'small: ' + Math.max(...moved.map(Math.abs)).toFixed(1));
+  const linedUp = moved.filter((_, k) => rowOf(k) === 1);
+  assert.ok(linedUp.every((d) => Math.abs(d) <= 0.45 * 34), 'small: ' + Math.max(...linedUp.map(Math.abs)).toFixed(1));
   assert.ok(moved.some((d) => Math.abs(d) > 0.02 * 34), 'but some');
+});
+
+test('hand: rows of working that are not lined up wander like the owner\'s (on to the right as they solve, back now and then), inside the width', () => {
+  const t = Array.from({ length: 8 }, () => 'y = 2').join(' \\\\ ');
+  const width = 20 * 34;
+  const starts = [];
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const ruler = M.layout(tight, t, Object.assign({}, O, { width, seed }));
+    const hand = M.layout(tight, t, Object.assign({}, O, { width, seed, hand: true }));
+    const rows = hand.baselines.map((b) => hand.strokes.filter((st) => Math.abs(st.pts[0].y - b) < 1.2 * 34));
+    const x0 = rows.map((r) => Math.min(...r.flatMap((st) => st.pts.map((p) => p.x))) / 34);
+    const right = Math.max(...hand.strokes.flatMap((st) => st.pts.map((p) => p.x)));
+    assert.ok(right <= width + 0.5 * 34, `seed ${seed}: inside the width (${(right / 34).toFixed(1)} of ${width / 34})`);
+    starts.push(...x0.slice(1).map((x) => x - x0[0]));
+    const gaps = hand.baselines.slice(1).map((b, i) => b - hand.baselines[i]);
+    assert.ok(Math.max(...gaps) - Math.min(...gaps) > 0.2 * 34, 'rows are not evenly spaced');
+    assert.ok(gaps.every((g, k) => g >= ruler.baselines[k + 1] - ruler.baselines[k] - 1e-6), 'and never closer than the ruler would put them');
+  }
+  const mean = starts.reduce((a, b) => a + b, 0) / starts.length;
+  assert.ok(mean > 1.2 && mean < 6, 'on average rows start ' + mean.toFixed(2) + ' x-heights right of the first');
+  assert.ok(Math.max(...starts) > 4, 'some a good way right');
+  assert.ok(Math.min(...starts) < 0.8, 'and some back near the left');
 });
 
 test('hand: a wrapped line of text starts a little off the margin, the letters are the same', () => {

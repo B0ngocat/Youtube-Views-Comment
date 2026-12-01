@@ -31,7 +31,7 @@ const PLAIN = [
 ];
 const MATH = [
   ['print', 'x^2 + \\frac{a}{b} = \\sqrt{y}', { seed: 1 }, '1aee9a85e9016a4b'],
-  ['cursive', '\\int_0^1 f \\\\ y = 3x + 1', { seed: 6, width: 600 }, '3155b21058c93c96'],
+  ['cursive', '\\int_0^1 f \\\\ y = 3x + 1', { seed: 6, width: 600 }, '174cc30e2937ff1f'],
   ['print', '\\sum_{i=1}^{n} a_i', { seed: 2, messiness: 0.5 }, 'b0dc452a0ab5af17'],
 ];
 

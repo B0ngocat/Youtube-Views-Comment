@@ -210,6 +210,12 @@ Looking like THEIR page, not a generated one. Before you fill a worksheet, ask f
        then write the right thing after it. Never scribble over a final answer.
      - Edge-to-edge paragraphs with even spacing. Their writing clusters near the question, with the working, the chart and the
        answer in different parts of the space.
+     - Everything stacked in one column. Their working is not a column: each step starts further right as they solve, side results
+       go BESIDE a row, not under it, and the gaps between rows vary. In kind math with rows written by hand (the default), rows that
+       are not lined up with & now wander that way by themselves (keep & for a chain of = that they line up). Put a side result
+       beside its row with \\> instead of \\:  "x(1/2 - 1/x^2) = 0 \\ x = 0, \\> 1/2 = 1/x^2 \\ x^2 = 2". Split a problem
+       into two or three answers placed in different parts of the box (the working at the left, a side calculation or the chart
+       to the right, the conclusion near the chart with an arrow mark pointing at it), not one block.
      - Since Dec 1 the engine also: avoids pasting the same recorded word or example in two answers of one fill_pdf or write_batch
        call (so give a page's answers in ONE call), varies every copy of a digit a little, writes small fractions (1/2, x/2) and
        exponents at the size they write them, and lets rows written by hand rise slightly to the right as theirs do.

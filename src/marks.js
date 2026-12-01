@@ -290,7 +290,7 @@
       { type: 'arrow', x1: mid, y1: y, x2: x + w, y2: y },
       ...xs.map((px) => ({ type: 'line', x1: px, y1: y - 0.6 * h, x2: px + 0.05 * h, y2: y + 0.6 * h })),
     ];
-    const writing = points.map((t, k) => ({ text: t, x: xs[k] - est(t) / 2, line_y: y + 3.6 * h, width: est(t) + 3 * h }));
+    const writing = points.map((t, k) => ({ text: t, x: xs[k] - est(t) / 2, line_y: y + 3.1 * h, width: est(t) + 3 * h }));
     const edges = [x + 1.2 * h, ...xs, x + w - 1.2 * h];
     signs.forEach((t, k) => {
       if (t) writing.push({ text: t, x: (edges[k] + edges[k + 1]) / 2 - est(t) / 2, line_y: y - 0.9 * h, width: est(t) + 2 * h });

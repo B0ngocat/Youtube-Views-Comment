@@ -64,8 +64,10 @@
         out.push({ k: 'sp' });
       } else if (c === '\\') {
         if (s[i + 1] === '\\') {
-          out.push({ k: 'nl' });
-          i += 2;
+          // \\> : the next piece goes beside this row, not under it (side working, as the owner writes it)
+          if (s[i + 2] === '>') out.push({ k: 'nl', side: true });
+          else out.push({ k: 'nl' });
+          i += s[i + 2] === '>' ? 3 : 2;
         } else if (/[A-Za-z]/.test(s[i + 1] || '')) {
           let j = i + 1;
           while (j < s.length && /[A-Za-z]/.test(s[j])) j++;
@@ -367,10 +369,16 @@
     }
 
     const lines = [];
+    let side = false;
     for (;;) {
-      lines.push(o.stack === false ? seq(false) : stackSlashes(seq(false)));
-      if (i < toks.length && toks[i].k === 'nl') i++;
-      else break;
+      const ln = o.stack === false ? seq(false) : stackSlashes(seq(false));
+      if (side) ln.side = true;
+      lines.push(ln);
+      side = false;
+      if (i < toks.length && toks[i].k === 'nl') {
+        side = !!toks[i].side;
+        i++;
+      } else break;
     }
     lines.unknown = Array.from(unknown);
     return lines;
@@ -906,7 +914,7 @@
     const margin = o.margin != null ? o.margin : xh * 1.2;
     const tanS = Math.tan(style.slant + (o.slantDelta * Math.PI) / 180);
     const parsed = parse(text, { stack: o.slash !== 'inline' });
-    const lines = parsed.map((nodes) => row(E, nodes, 1));
+    const lines = parsed.map((nodes) => Object.assign(row(E, nodes, 1), nodes.side ? { side: true } : {}));
 
     const baselines = [];
     const strokes = [];
@@ -918,9 +926,39 @@
     // opts.hand: rows placed by hand, not by a ruler. Each row after the first starts (or lines up) a little off, and leans a little.
     // From a stream of its own, so the letters are the same as without it.
     const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
+    // A row that is not lined up on an & wanders: on the owner's homework each step of working starts further right than the one
+    // before as they solve (x(1/2 + 1/x^2), then -1/2 = 1/x^2 four x-heights on, then -x^2 = 2 two more), now and then back to the left
+    // for a new start, and the gaps between rows vary. A walk: most of the last offset, plus about 0.9 x-heights on, give or take 1.6,
+    // kept inside the width it has. Rows lined up on & (the = under each other) stay lined up, a little off, as before.
+    const room = (ln) => Math.max(0, (o.width - 2 * margin) / xh - ln.w - 0.3);
+    let walk = 0;
+    let prevEnd = 0; // where the row above ends (x-heights from the margin), for a piece written beside it (\\>)
+    let rowDown = 0; // how far the row above (with any piece beside it) reaches under its baseline
+    const usable = (o.width - 2 * margin) / xh;
     lines.forEach((ln, i) => {
       const up = Math.max(ln.up, 1.7);
-      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (lines[i - 1].down + up + 1.0) * xh);
+      // \\> : beside the row above, a clear gap to its right, on about the same baseline, when there is room
+      const sideGap = ln.side && i > 0 ? 2.2 + (hrng ? hrng() * 1.5 : 0.5) : 0;
+      const beside = ln.side && i > 0 && prevEnd + sideGap + ln.w <= usable;
+      if (beside) {
+        const dy = hrng ? (hrng() - 0.3) * 0.8 * xh : 0; // a little lower, now and then a little higher
+        const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
+        const tilt = hrng ? 0.012 + 0.01 * G.gaussian(hrng) : 0;
+        const dx = prevEnd + sideGap;
+        for (const s of ln.strokes) {
+          strokes.push({
+            taperStart: s.taperStart,
+            taperEnd: s.taperEnd,
+            pts: s.pts.map((p) => ({ x: margin + (p.x + dx + p.y * tanS) * xh, y: base + dy - (p.y + tilt * p.x) * xh + drift, w: p.w })),
+          });
+        }
+        prevEnd = dx + ln.w;
+        rowDown = Math.max(rowDown, ln.down + dy / xh);
+        widest = Math.max(widest, prevEnd + Math.max(0, ln.up) * Math.abs(tanS));
+        return;
+      }
+      const loose = hrng && i > 0 ? hrng() * 0.9 * xh : 0; // a little more or less room under a row, as a hand leaves
+      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (rowDown + up + 0.6) * xh) + loose; // rows with small fractions sit close on their page
       baselines.push(base);
       const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
       const lined = aligned.length > 1 && ln.alignX !== undefined;
@@ -928,7 +966,11 @@
       let tilt = 0;
       if (hrng) {
         const off = (hrng() * 2 - 1) * (lined ? 0.25 : 0.4);
-        if (i > 0) dx = Math.max(dx === 0 ? 0 : -0.25, dx + off);
+        if (i > 0 && lined) dx = Math.max(dx === 0 ? 0 : -0.25, dx + off);
+        else if (i > 0) {
+          walk = Math.min(room(ln), Math.max(-0.3, 0.7 * walk + 0.9 + 1.6 * G.gaussian(hrng)));
+          dx = walk;
+        }
         tilt = 0.012 + 0.01 * G.gaussian(hrng); // rising about 0.7 degrees to the right, give or take 0.6: the owner's rows rise 1 to 2
       }
       for (const s of ln.strokes) {
@@ -938,10 +980,11 @@
           pts: s.pts.map((p) => ({ x: margin + (p.x + dx + p.y * tanS) * xh, y: base - (p.y + tilt * p.x) * xh + drift, w: p.w })),
         });
       }
+      prevEnd = dx + ln.w;
+      rowDown = ln.down;
       widest = Math.max(widest, dx + ln.w + Math.max(0, ln.up) * Math.abs(tanS));
     });
-    const last = lines[lines.length - 1] || { down: 0 };
-    const height = (baselines.length ? baselines[baselines.length - 1] : margin) + (Math.max(last.down, 0.8) + 0.8) * xh + margin * 0.5;
+    const height = (baselines.length ? baselines[baselines.length - 1] : margin) + (Math.max(rowDown, 0.8) + 0.8) * xh + margin * 0.5;
     return {
       width: Math.max(o.width, widest * xh + 2 * margin),
       height,

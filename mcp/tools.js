@@ -428,7 +428,8 @@ function createTools(config) {
       }
       const seed = mk.seed === undefined ? placeSeed(page, Number(mk.x), Number(mk.y), String(mk.points)) : seedOf(mk.seed, where).seed;
       chart.marks.forEach((m, k) => marks.push(Object.assign({ page: mk.page, letter_height_pt: xh, seed: seed + k }, m)));
-      chart.writing.forEach((t, k) => a.answers.push({ page: mk.page, x: Math.max(0, t.x), line_y: t.line_y, width: t.width, text: t.text, kind: 'math', letter_height_pt: xh, seed: seed + 31 + k, grow: false }));
+      // kind mixed with the whole text as math: a math answer hangs from the top of its box, a mixed one sits on line_y
+      chart.writing.forEach((t, k) => a.answers.push({ page: mk.page, x: Math.max(0, t.x), line_y: t.line_y, height: 3 * xh, width: t.width, text: '$' + t.text + '$', kind: 'mixed', letter_height_pt: xh, seed: seed + 31 + k, grow: false }));
       lines.push(`${where}: on page ${page + 1} at y = ${Math.round(Number(mk.y))}, ${chart.marks.length} pen lines and ${chart.writing.length} pieces of writing (listed with the answers at the end).`);
     });
     a.marks = marks;
