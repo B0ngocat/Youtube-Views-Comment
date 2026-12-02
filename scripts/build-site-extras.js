@@ -77,7 +77,9 @@ Tools
   inspect_pdf, fill_pdf   (PDF version only) find where answers go on a PDF, and write them in
                        fill_pdf also takes notability: true (and pen_width): it then saves a Notability note
                        (<name>-filled.note) whose pages are the worksheet and whose answers are editable pen
-                       strokes. Tell the person to open it from Files with Share, then Notability.
+                       strokes. Tell the person to open it from Files with Share, then Notability. note_name names
+                       the note; extra_strokes [{page, points: [[x, y], ...], width_pt}] adds pen strokes to the note
+                       only, for marks you draw on the PDF yourself (answers may then be empty).
                        fill_pdf also takes marks: [{page, type: circle|tick|cross|underline|strike|box|arrow|line, text: "B)" (printed text,
                        optional nth) or x, y, width, height (points from the top-left) or x1, y1, x2, y2 (arrow, line), seed,
                        letter_height_pt}]: hand-drawn pen marks in the same pen; answers may then be left out. inspect_pdf lists
@@ -122,7 +124,8 @@ the printed question now and then (circle part of it, marks on a printed graph);
 ("0 = ..." on the left, Inc/Dec, circle the final answer, cross off used numbers in a bank) and bring in none of your own;
 write less than you think, leaving blank space; a final answer about 15% bigger than the working. Each answer's size already
 varies a little (same_size: true turns that off); a document filled in several calls carries its memory on if each call is
-given the PDF the previous one saved (<pdf>.hw-memory.json). Read "Looking like THEIR page" in FOR-THE-AI.txt.
+given the PDF the previous one saved (<pdf>.hw-memory.json); memory: false draws every answer on its own instead (changing
+one answer then never redraws another, and no memory file is read or written). Read "Looking like THEIR page" in FOR-THE-AI.txt.
 
 Big pages and picture pages: letter_height_pt defaults to 9.5 (right for letter/A4). On a slide-sized page (1920 or 2560 pt wide,
 a Canva export) scale it with the page, around 16 pt on a 2560 pt page, and compare an x with the print; fill_pdf warns when you do not.

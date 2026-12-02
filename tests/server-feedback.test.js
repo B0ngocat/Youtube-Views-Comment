@@ -367,3 +367,37 @@ test('a document filled in two calls: the second carries on from the first (its 
   const fresh = await call('fill_pdf', { pdf: await sheet(), out: path.join(tmp, 'third.pdf'), answers: [{ page: 1, x: 72, y: 300, width: 400, height: 40, text: 'the lazy dog' }] });
   assert.ok(!/Carried on/.test(textOf(fresh)), 'a PDF with no memory next to it starts afresh');
 });
+
+test('memory: false draws every answer on its own (changing one never redraws another) and reads and writes no memory file', async () => {
+  const second = { page: 1, x: 72, y: 300, width: 400, height: 40, text: 'the quick brown fox jumps over the lazy dog', seed: 12 };
+  const firstOf = (text) => ({ page: 1, x: 72, y: 100, width: 400, height: 40, text, seed: 11 });
+  const picture = async (text, extra) => {
+    const { r, dest } = await fill([firstOf(text), second], Object.assign({ preview: 'all' }, extra));
+    assert.ok(!r.result.isError, textOf(r));
+    return { pics: r.result.content.filter((c) => c.type === 'image').map((c) => c.data), dest, r };
+  };
+  const a = await picture('the dog and the fox', { memory: false });
+  const b = await picture('a quick vexing zebra', { memory: false });
+  assert.equal(a.pics.length, 2);
+  assert.notEqual(a.pics[0], b.pics[0], 'the first answer did change');
+  assert.equal(a.pics[1], b.pics[1], 'the second is drawn exactly as before');
+  assert.ok(!fs.existsSync(a.dest + '.hw-memory.json'), 'no memory file is written');
+  // a memory file next to the input is not read either
+  const withMemory = await fill([firstOf('the fox')]);
+  const next = await call('fill_pdf', { pdf: withMemory.dest, out: path.join(tmp, 'no-carry.pdf'), memory: false, answers: [second] });
+  assert.ok(!/Carried on/.test(textOf(next)), textOf(next));
+  assert.ok(!fs.existsSync(path.join(tmp, 'no-carry.pdf.hw-memory.json')));
+});
+
+test('word_spacing widens the gaps between words (0.5 to 2, default 1)', async () => {
+  const width = async (extra) => {
+    const { r } = await fill([{ page: 1, x: 72, y: 100, width: 500, height: 40, text: 'the fox is lazy', seed: 3, same_size: true }], Object.assign({ preview: 'all', bounce: 0 }, extra));
+    assert.ok(!r.result.isError, textOf(r));
+    return Number(textOf(r).match(/preview \(the writing only, (\d+) x/)[1]);
+  };
+  const plain = await width({});
+  assert.equal(await width({ word_spacing: 1 }), plain, '1 is the default');
+  const wide = await width({ word_spacing: 2 });
+  assert.ok(wide > plain * 1.08, `wider with more room between words (${plain} -> ${wide} px)`);
+  assert.equal(await width({ word_spacing: 9 }), wide, 'held to at most 2');
+});

@@ -227,7 +227,7 @@ function createTools(config) {
     bounce: clampNum(a.bounce, 0, 3, LOOK.bounce),
     wordReuse: clampNum(a.word_reuse, 0, 1, LOOK.wordReuse),
     slantDelta: LOOK.slantDelta,
-    wordSpacing: LOOK.wordSpacing,
+    wordSpacing: clampNum(a.word_spacing, 0.5, 2, LOOK.wordSpacing),
     hand: a.hand !== false, // rows of math placed by hand: each starts (or lines up at its &) a little off and leans a little
   });
   // The person's own letter height and pen width, when the server was told them (--letter-pt / --pen-pt, HANDWRITING_LETTER_PT /
@@ -664,6 +664,7 @@ function createTools(config) {
           neatness: { type: 'number', description: '0 to 1, higher is easier to read. Default 0.5.' },
           bounce: { type: 'number', description: 'Up and down: 0 to 3, default 1.5. A slight slide of each letter and word above or below the line, and a slow wave along it, so the line does not sit on a perfectly straight baseline. 0 is straight across.' },
           messiness: { type: 'number', description: '0 to 1. Default 0.3.' },
+          word_spacing: { type: 'number', description: 'Room between words against the writer\'s own gaps, 0.5 to 2. Default 1.' },
           format: { type: 'string', enum: ['png', 'svg', 'both', 'note'], description: 'png (default) comes back as an image. svg comes back as text: the SVG markup itself, transparent, sized in points, ready to save as a .svg file or place on a page. both gives both. note makes a Notability note (.note) whose writing is real pen strokes that can be edited in Notability: it is saved to a file and also returned as an embedded file. width_pt then defaults to 520. Optional for note: pen_width, left, top (in note units; top is measured down from the top of the page). The SVG file is saved either way.' },
           pen_width: { type: 'number', description: 'format note only: the pen width in note units. Default 1.05 (about a Notability pen at thickness 3).' },
           left: { type: 'number', description: 'format note only: where the text starts, in note units from the left edge of the drawable area (512 wide). Default 20.' },
@@ -763,10 +764,26 @@ function createTools(config) {
           ink: { type: 'string', description: 'Pen colour as #rrggbb. Default #1749b3.' },
           neatness: { type: 'number' },
           bounce: { type: 'number' },
+          word_spacing: { type: 'number', description: 'Room between words against the writer\'s own gaps, 0.5 to 2. Default 1. Some writers\' own gaps sometimes butt two words together; 1.2 helps.' },
           pen_pt: { type: 'number', description: 'The pen width in points (0.2 to 5), the same for every answer and mark whatever its letter height, also when an answer is shrunk to fit. Default 1.14, or what the server was started with (--pen-pt).' },
           hand: { type: 'boolean', description: 'Math rows placed by hand (default true): see write_text.' },
+          memory: { type: 'boolean', description: 'true (default): the answers are one page, so a word or example used in one answer is avoided in the next, and <out>.hw-memory.json is written (and <pdf>.hw-memory.json read) so later calls on the same document carry on. false: every answer is drawn on its own, so changing one answer never changes how another is drawn, and no memory file is read or written.' },
           notability: { type: 'boolean', description: 'Also save a Notability note (<name>-filled.note) with the PDF as its pages and the answers on top as pen strokes that can be edited in Notability. Default false.' },
           pen_width: { type: 'number', description: 'With notability: the pen width in note units. Default 1.05.' },
+          note_name: { type: 'string', description: 'With notability: the name the note has inside Notability (at most 30 characters). Default: the output file name.' },
+          extra_strokes: {
+            type: 'array',
+            description: 'With notability: more pen strokes for the note only (they are not drawn on the PDF), for marks the caller draws on the PDF itself: circles, ticks, underlines. With these, answers may be empty.',
+            items: {
+              type: 'object',
+              required: ['page', 'points'],
+              properties: {
+                page: { type: 'integer', description: 'From 1.' },
+                points: { type: 'array', items: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, description: 'The points the pen passes through: [x, y] in points from the page\'s top-left.' },
+                width_pt: { type: 'number', description: 'Line width in points. Default 1.1.' },
+              },
+            },
+          },
           preview: { type: 'string', enum: ['none', 'all', 'digits'], description: 'Return a small picture of each answer\'s ink (cropped to the ink, on white, about 3 pixels per point, at most 640 px wide) with the report, so you can check digits without rendering and cropping whole pages. all: every answer. digits: only the answers that contain a digit. none (default). They show the writing only, not the page behind it, and at most 20 are returned.' },
           on_missing: { type: 'string', enum: ['error', 'fallback'], description: 'What to do about a character the handwriting has no sample of. error (default): write nothing, and list the characters and the words (and answers) they are in. fallback: draw a clean vector stand-in for symbols and punctuation that have one (a degree sign, a macron, brackets, ...) and list them in the report; letters and digits can never be faked, so one of those missing still stops the call.' },
           marks: {
@@ -836,7 +853,8 @@ function createTools(config) {
         if (a.answers === undefined || a.answers === null) a.answers = [];
         if (!Array.isArray(a.answers)) throw new Error('answers must be a list of answers.');
         if (a.marks !== undefined && a.marks !== null && !Array.isArray(a.marks)) throw new Error('marks must be a list of marks.');
-        if (!a.answers.length && !(a.marks && a.marks.length)) throw new Error('Give at least one answer (answers) or one mark (marks).');
+        const extraStrokes = a.notability && Array.isArray(a.extra_strokes) ? a.extra_strokes : [];
+        if (!a.answers.length && !(a.marks && a.marks.length) && !extraStrokes.length) throw new Error('Give at least one answer (answers) or one mark (marks).');
         const PDFLib = pdfLib();
         const probe = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
         const sizes = probe.getPages().map((p) => {
@@ -846,7 +864,8 @@ function createTools(config) {
         const charts = expandSignCharts(a, sizes);
         // memory: the answers are one page, so a recorded word or example used in one answer is avoided in the next (synth.remember),
         // and earlier calls on the same document count too (readMemory)
-        const carried = readMemory(path.resolve(a.pdf), loaded);
+        const remember = a.memory !== false; // false: every answer on its own, so editing one never redraws another
+        const carried = remember ? readMemory(path.resolve(a.pdf), loaded) : { memory: undefined, note: null };
         const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: carried.memory });
         const items = [];
         const report = [...charts];
@@ -941,12 +960,12 @@ function createTools(config) {
         if (path.resolve(a.pdf) === dest) throw new Error('out is the same file as pdf. Choose another name; the original is never overwritten.');
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.writeFileSync(dest, out);
-        writeMemory(dest, look.memory, loaded);
+        if (remember) writeMemory(dest, look.memory, loaded);
         if (carried.note) report.push(carried.note);
         let noteLine = '';
         if (a.notability) {
           const noteDest = dest.replace(/\.pdf$/i, '') + '.note';
-          fs.writeFileSync(noteDest, Notability.noteFromBoxes(bytes, sizes, items, { name: path.basename(noteDest, '.note').slice(0, 30), ink: inkOf(a), pen: clampNum(a.pen_width, 0.2, 10, 1.05) }));
+          fs.writeFileSync(noteDest, Notability.noteFromBoxes(bytes, sizes, items, { name: String(a.note_name || path.basename(noteDest, '.note')).slice(0, 30), ink: inkOf(a), pen: clampNum(a.pen_width, 0.2, 10, 1.05), extra: extraStrokes }));
           noteLine = `\nNotability note: ${noteDest}`;
         }
         // pages the person should know about: much bigger than a sheet of paper (the default letter height looks small there), and pictures with no text

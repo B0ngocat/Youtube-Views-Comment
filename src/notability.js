@@ -691,10 +691,35 @@
     return curves;
   }
 
-  /** A note of a PDF with handwriting on its pages. items as for curvesFromBoxes; opts as there, plus {name, when}. */
+  /**
+   * Plain pen strokes placed on the pages of a PDF, as curves in canvas units. strokes: [{page (1-based), points: [[x, y], ...] in points
+   * from the page's top left corner, width_pt}]. Used for marks that a caller draws on the PDF itself (circles, ticks, underlines).
+   * A width in points becomes note units through the page's scale, so a line is as thick in the note as on the PDF.
+   */
+  function curvesFromStrokes(strokes, pages, opts) {
+    const o = opts || {};
+    const bands = pdfBands(pages);
+    const color = hexToRgb(o.ink);
+    const curves = [];
+    for (const s of strokes || []) {
+      const page = Math.round(Number(s && s.page)) - 1;
+      if (!bands[page] || !Array.isArray(s.points)) continue;
+      const raw = s.points.filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])).map((p) => pdfPoint(bands, page, p[0], p[1]));
+      if (!raw.length) continue;
+      const pts = toChain(thin(raw, o.spacing === undefined ? 1.2 : o.spacing));
+      const width = Math.min(6, Math.max(0.3, (Number.isFinite(Number(s.width_pt)) && Number(s.width_pt) > 0 ? Number(s.width_pt) : 1.1) / bands[page].scale));
+      const curve = { pts, width, color };
+      if (o.fractions) curve.fractions = o.fractions(pts.length);
+      curves.push(curve);
+    }
+    return curves;
+  }
+
+  /** A note of a PDF with handwriting on its pages. items as for curvesFromBoxes; opts as there, plus {name, when, extra (see curvesFromStrokes)}. */
   function noteFromBoxes(pdfBytes, pages, items, opts) {
     const o = opts || {};
-    return buildNote(curvesFromBoxes(items, pages, o), { name: o.name, when: o.when, pdf: { bytes: pdfBytes, pages } });
+    const curves = curvesFromBoxes(items, pages, o).concat(curvesFromStrokes(o.extra, pages, o));
+    return buildNote(curves, { name: o.name, when: o.when, pdf: { bytes: pdfBytes, pages } });
   }
 
   // The calibration note: right on each page corner, a grey L on the PDF flush with the page edges, and over each of its two arms nine
@@ -794,7 +819,7 @@
     ];
   }
 
-  const api = { UID, Real, bplistWrite, bplistRead, makeZip, encodePng, crc32, packCurves, toChain, thin, buildNote, curvesFromLayout, noteFromLayout, curvesFromBoxes, noteFromBoxes, pdfCalibrationCurves, pdfCalibrationBars, PDF_PAGE_GAP, CAL_COLORS, CAL_STEP_X, CAL_STEP_Y, PDF_SHIFT_X, pdfBands, pdfPoint, calibrationCurves, safeName, PAGE_W, PAGE_H, INNER_W };
+  const api = { UID, Real, bplistWrite, bplistRead, makeZip, encodePng, crc32, packCurves, toChain, thin, buildNote, curvesFromLayout, noteFromLayout, curvesFromBoxes, curvesFromStrokes, noteFromBoxes, pdfCalibrationCurves, pdfCalibrationBars, PDF_PAGE_GAP, CAL_COLORS, CAL_STEP_X, CAL_STEP_Y, PDF_SHIFT_X, pdfBands, pdfPoint, calibrationCurves, safeName, PAGE_W, PAGE_H, INNER_W };
   root.HW = root.HW || {};
   root.HW.notability = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

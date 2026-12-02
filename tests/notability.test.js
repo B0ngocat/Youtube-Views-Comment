@@ -338,3 +338,35 @@ test('the PDF calibration note builds: nine coloured lines over each arm of ever
   const last = curves.slice(-2 * n * 1);
   assert.ok(last[0].pts[0][1] < last[2 * (n - 1)].pts[0][1] && last[1].pts[0][0] < last[2 * (n - 1) + 1].pts[0][0]);
 });
+
+// ---- extra pen strokes (marks a caller draws on the PDF itself) ------------------------------------------------------
+
+test('extra strokes land where their points are on their page, at their width, and a stroke on no page is skipped', () => {
+  const bands = N.pdfBands(PDF_PAGES);
+  const strokes = [
+    { page: 2, points: [[100, 200], [150, 210], [200, 200]], width_pt: 2 },
+    { page: 9, points: [[1, 1], [2, 2]] },
+    { page: 1, points: [] },
+  ];
+  const curves = N.curvesFromStrokes(strokes, PDF_PAGES, { ink: '#1749b3' });
+  assert.equal(curves.length, 1);
+  const c = curves[0];
+  assert.equal(c.pts.length % 3, 1, 'a whole Bezier chain');
+  assert.ok(Math.abs(c.width - 2 / bands[1].scale) < 1e-9, 'the width in points becomes note units');
+  const [sx, sy] = N.pdfPoint(bands, 1, 100, 200);
+  const [ex, ey] = N.pdfPoint(bands, 1, 200, 200);
+  assert.ok(Math.abs(c.pts[0][0] - sx) < 1e-6 && Math.abs(c.pts[0][1] - sy) < 1e-6);
+  const last = c.pts[c.pts.length - 1];
+  assert.ok(Math.abs(last[0] - ex) < 1e-6 && Math.abs(last[1] - ey) < 1e-6);
+});
+
+test('a note of only extra strokes is made, and they are added to the handwriting', () => {
+  const extra = [{ page: 1, points: [[80, 90], [120, 95]] }];
+  const only = N.noteFromBoxes(PDF_BYTES, PDF_PAGES, [], { name: 'Marks', ink: '#1749b3', extra });
+  assert.ok(readZip(only).get('Marks/Session.plist'));
+  const items = boxItems();
+  const plain = N.curvesFromBoxes(items, PDF_PAGES, { ink: '#1749b3' }).length;
+  const both = N.curvesFromBoxes(items, PDF_PAGES, { ink: '#1749b3' }).concat(N.curvesFromStrokes(extra, PDF_PAGES, { ink: '#1749b3' }));
+  assert.equal(both.length, plain + 1);
+  assert.throws(() => N.noteFromBoxes(PDF_BYTES, PDF_PAGES, [], { name: 'Empty', extra: [{ page: 7, points: [[1, 1]] }] }), /nothing to put/);
+});
