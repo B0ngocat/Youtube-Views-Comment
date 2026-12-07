@@ -29,7 +29,7 @@ const PDF = !globalThis.__HW_NO_PDF__;
 const pdfLib = () => require('../vendor/pdf-lib.min.js');
 const inspectPdf = (bytes, o) => require('./pdfinfo').inspect(bytes, o);
 
-const LOOK = { messiness: 0.3, variation: 0.4, neatness: 0.5, wordReuse: 0.25, bounce: 1.5, slantDelta: 0, wordSpacing: 1 }; // the Write tab's defaults
+const LOOK = { messiness: 0.3, variation: 0.4, neatness: 0.5, wordReuse: 0.25, bounce: 1.5, slantDelta: 0, wordSpacing: 1, scrawl: 0.35 }; // the Write tab's defaults, and scrawl (the Write tab has none)
 const DEFAULT_INK = '#1749b3';
 
 function createTools(config) {
@@ -225,6 +225,9 @@ function createTools(config) {
     variation: clampNum(a.variation, 0, 1, LOOK.variation),
     neatness: clampNum(a.neatness, 0, 1, LOOK.neatness),
     bounce: clampNum(a.bounce, 0, 3, LOOK.bounce),
+    // scrawl: letters a little bigger or smaller and leaning their own way inside a line, and each line its own slant (synth
+    // scrawlUnit). 0 is the engine's even writing; the tools default to 0.35, because one size and one slant read as a font.
+    scrawl: clampNum(a.scrawl, 0, 1, LOOK.scrawl),
     wordReuse: clampNum(a.word_reuse, 0, 1, LOOK.wordReuse),
     slantDelta: LOOK.slantDelta,
     wordSpacing: LOOK.wordSpacing,
@@ -341,6 +344,7 @@ function createTools(config) {
     // a Notability page is 537.6 units wide (a 612 pt page) with 512 drawable: the text has to fit in about 460 of those units
     const box = { page: 0, x: 0, y: 0, w: clampNum(a.width_pt, 40, 1200, format === 'note' ? 520 : 400), h: 1e4, text: a.text, kind, xhPt: clampNum(a.letter_height_pt, 4, 40, XH0), seed: seedOf(a.seed).seed, auto: false };
     if (a.redo !== undefined) box.redo = redoOf(a.redo, '', kind);
+    if (a.angle_deg !== undefined) box.angle = clampNum(a.angle_deg, -45, 45, 0);
     const chk = checkPlain(style, a, kind);
     if (chk.missing.length) return { a, format, chk, missing: chk.missing };
     const placed = Sheet.layoutBox(style, box, Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory }));
@@ -663,6 +667,8 @@ function createTools(config) {
           seed: { type: 'integer', description: 'A whole number from 0 up (default 1). Another number gives another take of the same text: other examples of each letter and digit are chosen, so use it to re-roll a digit that came out badly. The same number always gives the same writing.' },
           neatness: { type: 'number', description: '0 to 1, higher is easier to read. Default 0.5.' },
           bounce: { type: 'number', description: 'Up and down: 0 to 3, default 1.5. A slight slide of each letter and word above or below the line, and a slow wave along it, so the line does not sit on a perfectly straight baseline. 0 is straight across.' },
+          scrawl: { type: 'number', description: 'How fast and uneven the hand is: 0 to 1, default 0.35. Each letter a little bigger or smaller and leaning its own way inside a line (now and then one letter much bigger), and each line its own slant, as quick notes are. 0 is even writing; 1 is hurried class notes.' },
+          angle_deg: { type: 'number', description: 'Write it at a slant across the page, in degrees (-45 to 45, positive rises to the right), as notes run diagonally into a margin. Default 0.' },
           messiness: { type: 'number', description: '0 to 1. Default 0.3.' },
           format: { type: 'string', enum: ['png', 'svg', 'both', 'note'], description: 'png (default) comes back as an image. svg comes back as text: the SVG markup itself, transparent, sized in points, ready to save as a .svg file or place on a page. both gives both. note makes a Notability note (.note) whose writing is real pen strokes that can be edited in Notability: it is saved to a file and also returned as an embedded file. width_pt then defaults to 520. Optional for note: pen_width, left, top (in note units; top is measured down from the top of the page). The SVG file is saved either way.' },
           pen_width: { type: 'number', description: 'format note only: the pen width in note units. Default 1.05 (about a Notability pen at thickness 3).' },
@@ -690,6 +696,7 @@ function createTools(config) {
           ink: { type: 'string' },
           neatness: { type: 'number' },
           bounce: { type: 'number' },
+          scrawl: { type: 'number' },
           pen_pt: { type: 'number', description: 'The pen width in points; see write_text.' },
           hand: { type: 'boolean' },
           messiness: { type: 'number' },
@@ -763,6 +770,7 @@ function createTools(config) {
           ink: { type: 'string', description: 'Pen colour as #rrggbb. Default #1749b3.' },
           neatness: { type: 'number' },
           bounce: { type: 'number' },
+          scrawl: { type: 'number' },
           pen_pt: { type: 'number', description: 'The pen width in points (0.2 to 5), the same for every answer and mark whatever its letter height, also when an answer is shrunk to fit. Default 1.14, or what the server was started with (--pen-pt).' },
           hand: { type: 'boolean', description: 'Math rows placed by hand (default true): see write_text.' },
           notability: { type: 'boolean', description: 'Also save a Notability note (<name>-filled.note) with the PDF as its pages and the answers on top as pen strokes that can be edited in Notability. Default false.' },
@@ -781,6 +789,7 @@ function createTools(config) {
                 points: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the critical numbers in order, as math ("-1", "0", "\\frac{\\pi}{6}"). Evenly spaced along the line.' },
                 signs: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the sign of the derivative on each piece, one more than points ("+", "-", "+"). Leave a piece empty with "".' },
                 label: { type: 'string', description: "sign_chart: optional name at the left end, as math (f' or f'')." },
+                curve: { type: 'number', description: 'arrow and line: how far it bows to one side, -1 to 1 (a quarter of its length at 1; the sign picks the side). Without it an arrow longer than about 15 letter heights sweeps in a gentle curve by itself, as a hand draws one across a page, and a shorter one is nearly straight.' },
                 text: { type: 'string', description: 'Aim at this printed text (found on that page; exact first, then ignoring case and extra spaces), instead of a rectangle. For example "B)".' },
                 nth: { type: 'integer', description: 'With text: which match on the page, from 1 (reading order). Default 1; the report says when there were more matches.' },
                 x: { type: 'number' },
@@ -818,6 +827,8 @@ function createTools(config) {
                 letter_height_pt: { type: 'number' },
                 seed: { type: 'integer', description: 'A whole number from 0 up. Without one, each answer gets its own seed from where it sits on the page, so no two answers open alike (the report says which). Another number is another take of this answer (other examples of each letter and digit): use it to re-roll a digit that came out badly. If a digit has only one or two clean examples the report says so: another seed can give the same one again.' },
                 redo: REDO_SCHEMA,
+                angle_deg: { type: 'number', description: 'Write this answer at a slant, in degrees (-45 to 45, positive rises to the right): a note squeezed diagonally into a margin or beside a graph. The box holds the turned writing. Default 0.' },
+                scrawl: { type: 'number', description: 'This answer\'s own scrawl (0 to 1), instead of the call\'s: a quick side note can be scrawlier than the main working.' },
                 same_size: { type: 'boolean', description: 'true: write this answer at exactly letter_height_pt. By default each answer is written a little bigger or smaller (about 6%, at most 10%, from its seed), as a hand does from one answer to the next; the report gives the size used.' },
                 stagger: { type: 'boolean', description: 'true: start this answer a little in from the left (differently on every answer, the right edge stays), so answers do not all start on one vertical line.' },
                 shrink_to_fit: { type: 'boolean', description: 'Last resort when wrapping and growing are not enough: make the letters smaller, down to min_size_ratio. Default true. false: never shrink (it wraps and grows, and reports DOES NOT FIT if that is not enough).' },
@@ -874,6 +885,7 @@ function createTools(config) {
           const kind = kindOf(ans);
           const box = { page, x: pl.x, y, w: pl.width, h, lineStep: pl.step || undefined, text: ans.text, kind, xhPt: ans.letter_height_pt ? clampNum(ans.letter_height_pt, 4, 40, XH0) : XH0, seed: ans.seed === undefined || ans.seed === null || ans.seed === '' ? placeSeed(page, pl.x, y, ans.text) : seedOf(ans.seed, where).seed, auto: ans.shrink_to_fit !== false, minRatio: clampNum(ans.min_size_ratio, 0.3, 1, 0.8) };
           if (ans.same_size !== true) box.xhPt = sizeVary(box.xhPt, box.seed);
+          if (ans.angle_deg !== undefined) box.angle = clampNum(ans.angle_deg, -45, 45, 0);
           if (ans.redo !== undefined) box.redo = redoOf(ans.redo, where, kind);
           if (ans.stagger === true || a.stagger === true) {
             // start a little in from the left, differently on every answer, and keep the right edge where it was
@@ -919,7 +931,8 @@ function createTools(config) {
             problems.push({ where: label, missing: chk.missing });
             return;
           }
-          const placed = layoutWithRedo(where, style, box, look);
+          // an answer's own scrawl wins over the call's (the memory object is shared, so the page still remembers across answers)
+          const placed = layoutWithRedo(where, style, box, ans.scrawl === undefined ? look : Object.assign({}, look, { scrawl: clampNum(ans.scrawl, 0, 1, look.scrawl) }));
           if (kind !== 'text' && placed.unknown.length) texProblems.push({ where: label, text: ans.text, unknown: placed.unknown });
           const gone = kind !== 'text' ? mathMissing(ans.text, placed) : placed.missing.map((ch) => ({ ch, code: 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'), words: wordsWith(ans.text, ch), standIn: false }));
           if (gone.length) {

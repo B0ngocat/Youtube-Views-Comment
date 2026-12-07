@@ -423,6 +423,11 @@
       const y = (p.y - cy) * sy + bend * Math.sin(2.3 * (p.x - cx) + ph2);
       return { ...p, x: cx + x * c - y * sn + sh * y, y: cy + y * c + x * sn };
     };
+    return remapUnit(u, map, c, sn);
+  }
+
+  /** A copy of a unit with every point moved by map (entry and exit directions turned by the angle whose cos and sin are given). */
+  function remapUnit(u, map, c, sn) {
     const dir = (e) => {
       const m = map({ x: e.x, y: e.y });
       const dx = e.dx * c - e.dy * sn;
@@ -446,6 +451,24 @@
     return { ...u, _prof: undefined, strokes, marks, entry: dir(u.entry), exit: dir(u.exit), box: { minX, maxX, minY, maxY }, jittered: true };
   }
 
+  /**
+   * opts.scrawl (0..1): fast notes on paper. Each letter its own size (about 14% x scrawl, now and then one half again to nearly
+   * twice as big, as a 6 next to a small k in someone's class notes) and its own lean (about 5 degrees x scrawl), scaled about its
+   * left foot so it stays on the line. A copy, never the cached unit; from the word's scrawl stream, so the letters chosen and their
+   * spacing stream are the same as without it.
+   */
+  function scrawlUnit(u, rng, k, big) {
+    let size = Math.exp(0.14 * k * G.gaussian(rng));
+    const jump = rng() < 0.05 * k; // drawn either way, so turning big letters off changes nothing else
+    const amount = 1.45 + 0.45 * rng();
+    if (jump && big !== false) size *= amount;
+    size = Math.max(0.6, Math.min(2, size));
+    const lean = 0.09 * k * G.gaussian(rng);
+    const x0 = u.box.minX;
+    const map = (p) => ({ ...p, x: x0 + (p.x - x0) * size + lean * p.y * size, y: p.y * size });
+    return remapUnit(u, map, 1, 0);
+  }
+
   function assemble(choices, liftGap, clearance, rng, gaps) {
     const out = [];
     const joins = []; // where letters were bridged (kept so tests can check the joins are smooth)
@@ -454,7 +477,8 @@
     let wander = 0; // opts.bounce: the slow up and down along the word (see ly)
     const spans = []; // where each letter's ink starts and ends, along the word
     for (const ch of choices) {
-      const u = ch.thin && !ch.flip && !ch.accent ? jitterUnit(ch.unit, rng, ch.thin) : ch.flip ? turnedUnit(ch.unit) : ch.unit;
+      let u = ch.thin && !ch.flip && !ch.accent ? jitterUnit(ch.unit, rng, ch.thin) : ch.flip ? turnedUnit(ch.unit) : ch.unit;
+      if (gaps && gaps.scrawl > 0 && u.strokes.length) u = scrawlUnit(u, gaps.srng, gaps.scrawl, gaps.scrawlBig);
       const sc = ch.scale;
       let conn = !!prev && prev.unit.exit.mid && u.entry.mid && prev.sc === 1 && sc === 1;
       // a little up and down from letter to letter (opts.bounce); a letter that carries on a recorded one keeps its lift.
@@ -724,7 +748,7 @@
     // same four 2s again and again, copies to the pixel. Each use gets a smaller turn, stretch and bend of its own.
     for (const c of choices) if (!c.flip && !c.accent && !c.thin && /[0-9]/.test(c.unit.ch)) c.thin = 0.8;
     const arng = G.mulberry32((seed ^ 0x9e3779b9) >>> 0);
-    const strokes = assemble(choices, style.liftGap, style.clearance, arng, { digit: style.digitClearance, dot: style.dotClearance, bounce: ctx.bounce, brng: ctx.bounce > 0 ? G.mulberry32((seed ^ 0x5bd1e995) >>> 0) : null });
+    const strokes = assemble(choices, style.liftGap, style.clearance, arng, { digit: style.digitClearance, dot: style.dotClearance, bounce: ctx.bounce, brng: ctx.bounce > 0 ? G.mulberry32((seed ^ 0x5bd1e995) >>> 0) : null, scrawl: ctx.scrawl || 0, scrawlBig: ctx.scrawlBig, srng: ctx.scrawl > 0 ? G.mulberry32((seed ^ 0x6a09e667) >>> 0) : null });
     const spans = strokes.spans;
     deform(strokes, arng, ctx.messiness, !ctx.rhythm);
     const b = bounds(strokes);
@@ -977,7 +1001,7 @@
     // measured, 0 is none, above 30% exaggerates.
     const R = style.rhythm && style.rhythm.learned ? style.rhythm : null;
     const k = R ? Math.min(3.5, Math.max(0, o.messiness / 0.3)) : 0;
-    const ctx = { variation: o.variation, messiness: o.messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: !!o.fallbackGlyphs, rhythm: !!R, wordReuse: o.wordReuse, wordUse: new Map(), neat: 4 * o.neatness, bounce: o.bounce };
+    const ctx = { variation: o.variation, messiness: o.messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: !!o.fallbackGlyphs, rhythm: !!R, wordReuse: o.wordReuse, wordUse: new Map(), neat: 4 * o.neatness, bounce: o.bounce, scrawl: Math.max(0, Math.min(1, Number(o.scrawl) || 0)), scrawlBig: o.scrawlBig };
     remember(ctx, o.memory);
     const xh = o.xh;
     const margin = o.margin != null ? o.margin : xh * 1.2;
@@ -1022,11 +1046,18 @@
     // and it rises a little to the right, as the owner's rows do on paper (1 to 2 degrees; y is down here, so up is negative)
     const rise = () => (hrng && !o.snapLines ? -(0.012 + 0.01 * G.gaussian(hrng)) : 0); // not on printed ruled lines: it follows them
     slope += rise();
+    // opts.scrawl: each line leans its own way (about 3 degrees x scrawl) and tilts a little more, as fast notes do. Its own stream.
+    const lrng = ctx.scrawl > 0 ? G.mulberry32(((Number(o.seed) || 1) ^ 0x3c6ef372) >>> 0) : null;
+    const lineLean = () => (lrng ? 0.05 * ctx.scrawl * G.gaussian(lrng) : 0);
+    const lineTilt = () => (lrng && !o.snapLines ? 0.015 * ctx.scrawl * G.gaussian(lrng) : 0);
+    let lean = lineLean();
+    slope += lineTilt();
     const newLine = () => {
       line++;
       x = margin + (hrng ? (hrng() * 2 - 1) * 0.35 * xh : 0);
       lineStart = x;
-      slope = pickSlope() + rise();
+      slope = pickSlope() + rise() + lineTilt();
+      lean = lineLean();
       wordOff = 0;
       liftState = 0;
       lastGap = null;
@@ -1061,6 +1092,7 @@
           sc = Math.exp(sizeState);
           tanW = Math.tan(style.slant + (o.slantDelta * Math.PI) / 180 + R.slantSd * k * G.gaussian(rng));
         }
+        if (lean) tanW = Math.tan(Math.atan(tanW) + lean);
         const pxStrokes = w.strokes.map((s) => ({
           taperStart: s.taperStart,
           taperEnd: s.taperEnd,

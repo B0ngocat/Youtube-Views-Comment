@@ -426,7 +426,7 @@
   function createEngine(style, rng, opts) {
     const messiness = opts.messiness;
     // wordReuse: a word the writer recorded (dy, dx, x, 12) is written back from their own strokes, as in plain text
-    const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map(), ids: [], runs: [], runNo: 0 }; // ids: the examples written, in order (a redo compares them)
+    const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map(), ids: [], runs: [], runNo: 0, scrawl: Math.max(0, Math.min(1, Number(opts.scrawl) || 0)), scrawlBig: opts.scrawlBig }; // ids: the examples written, in order (a redo compares them)
     Y.remember(ctx, opts.memory); // what earlier answers on the page used (synth.remember)
     const sample = Y.synthWord(style, 'x', G.mulberry32(1), { variation: 0, messiness: 0, usage: new Map(), missing: new Set(), rhythm: true });
     const ws = sample ? sample.strokes.flatMap((s) => s.pts.map((p) => p.w)).sort((a, b) => a - b) : [1.2];

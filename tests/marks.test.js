@@ -269,7 +269,7 @@ test('fill_pdf says when text matches more than once, and nth picks one', async 
 
 test('fill_pdf with marks and answers draws both and reports both', async () => {
   const pdf = await quiz();
-  const res = await call('fill_pdf', { pdf, answers: [{ page: 1, x: 30, y: 60, width: 300, height: 20, text: 'the quick fox', same_size: true }], marks: [{ page: 1, type: 'strike', text: 'Agree' }] });
+  const res = await call('fill_pdf', { pdf, answers: [{ page: 1, x: 30, y: 60, width: 300, height: 20, text: 'the quick fox', same_size: true, scrawl: 0 }], marks: [{ page: 1, type: 'strike', text: 'Agree' }] }); // a 20 pt box for 9.5 pt letters: tall letters already touch its top
   assert.ok(!res.result.isError, textOf(res));
   const t = textOf(res);
   assert.match(t, /answer 1 \(page 1\): written at 9\.5 pt/);
@@ -398,4 +398,50 @@ test('scribble: back and forth over the whole rectangle, a little past its ends,
   for (let i = 1; i < p.length; i++) if ((p[i - 1].y - 204.5) * (p[i].y - 204.5) < 0) across++;
   assert.ok(across >= 40 / 1.6, `the middle of the word is crossed ${across} times`);
   assert.notDeepEqual(M.draw(r, { xh: 8, seed: 3 }).strokes, d.strokes, 'another seed, another scribble');
+});
+
+test('a circle round a wide word is a loop, not a flat oval (0.8 to 1.6 wide for 1 tall, as a hand circles), and still holds the word', () => {
+  const word = { x: 100, y: 200, w: 60, h: 10 };
+  let open = 0;
+  for (let seed = 0; seed < 30; seed++) {
+    const d = M.draw({ type: 'circle', ...word }, { seed, xh: 8 });
+    const b = M.bounds(d.strokes);
+    const aspect = (b.maxX - b.minX) / (b.maxY - b.minY);
+    assert.ok(aspect < 1.9, `seed ${seed}: ${aspect.toFixed(2)} wide for 1 tall`);
+    const poly = d.strokes[0].pts;
+    for (const [x, y] of [[word.x + 3, word.y + 5], [word.x + word.w - 3, word.y + 5], [word.x + word.w / 2, word.y], [word.x + word.w / 2, word.y + word.h]]) assert.ok(inside(poly, x, y), `seed ${seed}: the word is inside`);
+    const a0 = Math.atan2(poly[0].y - (b.minY + b.maxY) / 2, poly[0].x - (b.minX + b.maxX) / 2);
+    const a1 = Math.atan2(poly[poly.length - 1].y - (b.minY + b.maxY) / 2, poly[poly.length - 1].x - (b.minX + b.maxX) / 2);
+    if (Math.abs(a0 - a1) > 0.1 && Math.abs(a0 - a1) < 0.6) open++;
+  }
+  assert.ok(open > 0, 'now and then it stops just short of closing');
+});
+
+test('a long arrow sweeps in a curve and its head follows the end of the curve; curve sets how much; a short one stays straight', () => {
+  const mid = (d) => {
+    const p = d.strokes[0].pts;
+    return p[p.length >> 1];
+  };
+  const a = { x1: 50, y1: 300, x2: 250, y2: 150 }; // 250 pt, about 30 letter heights at 8 pt
+  const len = Math.hypot(200, 150);
+  const off = (d, c) => {
+    const k = c || a;
+    const m = mid(d);
+    return Math.abs((k.x2 - k.x1) * (k.y1 - m.y) - (k.x1 - m.x) * (k.y2 - k.y1)) / Math.hypot(k.x2 - k.x1, k.y2 - k.y1); // the middle's distance from the chord
+  };
+  const curved = M.draw({ type: 'arrow', ...a }, { seed: 2, xh: 8 });
+  assert.ok(off(curved) > 0.06 * len, 'bows out by ' + off(curved).toFixed(1) + ' pt');
+  assert.ok(off(M.draw({ type: 'arrow', ...a, curve: 0 }, { seed: 2, xh: 8 })) < 0.03 * len, 'curve 0 is straight');
+  assert.ok(off(M.draw({ type: 'arrow', ...a, curve: 1 }, { seed: 2, xh: 8 })) > 0.2 * len, 'curve 1 bows a quarter of its length');
+  const short = { x1: 50, y1: 50, x2: 110, y2: 60 };
+  assert.ok(off(M.draw({ type: 'arrow', ...short }, { seed: 2, xh: 8 }), short) < 2, 'a short arrow is nearly straight');
+  // the head's strokes point back along the shaft's last stretch
+  const shaft = curved.strokes[0].pts;
+  const back = Math.atan2(shaft[shaft.length - 8].y - a.y2, shaft[shaft.length - 8].x - a.x2);
+  for (const h of curved.strokes.slice(1)) {
+    const e = h.pts[h.pts.length - 1];
+    const ang = Math.atan2(e.y - a.y2, e.x - a.x2);
+    const diff = Math.abs(Math.atan2(Math.sin(ang - back), Math.cos(ang - back)));
+    assert.ok(diff < 0.75, 'a head stroke is within 43 degrees of the shaft: ' + diff.toFixed(2));
+  }
 });

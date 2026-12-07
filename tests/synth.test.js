@@ -391,3 +391,27 @@ test('letters wander up and down a little inside a word (bounce), from the bounc
   const ids = (b) => Y.layout(st, 'saucers commons', { xh: 34, width: 3000, seed: 2, bounce: b }).words.map((w) => w.ids.join());
   assert.deepEqual(ids(1.5), ids(0));
 });
+
+test('scrawl: each letter its own size and lean (now and then one much bigger), the same letters chosen, and off at 0', () => {
+  const st = corpus('print').style;
+  const spread = (scrawl, big) => {
+    const hs = [];
+    for (let s = 1; s < 160; s++) {
+      const w = Y.synthWord(st, 'o', G.mulberry32(s), { variation: 0.4, messiness: 0.3, usage: new Map(), missing: new Set(), rhythm: true, scrawl, scrawlBig: big });
+      const ys = w.strokes.flatMap((t) => t.pts.map((p) => p.y));
+      hs.push(Math.max(...ys) - Math.min(...ys));
+    }
+    const l = hs.map(Math.log);
+    const m = l.reduce((a, b) => a + b) / l.length;
+    hs.sort((a, b) => a - b);
+    return { sd: Math.sqrt(l.reduce((a, v) => a + (v - m) ** 2, 0) / l.length), top: hs[hs.length - 1] / hs[hs.length >> 1] };
+  };
+  const none = spread(0);
+  const some = spread(0.5);
+  const all = spread(1);
+  assert.ok(some.sd > none.sd + 0.05 && all.sd > some.sd + 0.03, `sd of log height: ${none.sd.toFixed(3)}, ${some.sd.toFixed(3)}, ${all.sd.toFixed(3)}`);
+  assert.ok(all.top > 1.8, 'now and then a letter much bigger: ' + all.top.toFixed(2));
+  assert.ok(spread(1, false).top < 1.6, 'and never with scrawlBig false (an answer line has no room for it)');
+  const ids = (sc) => Y.layout(st, 'the quick brown fox jumps', { xh: 34, width: 3000, seed: 2, scrawl: sc }).words.map((w) => w.ids.join());
+  assert.deepEqual(ids(1), ids(0), 'which examples are used does not depend on it');
+});

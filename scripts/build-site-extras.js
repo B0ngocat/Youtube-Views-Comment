@@ -122,7 +122,10 @@ the printed question now and then (circle part of it, marks on a printed graph);
 ("0 = ..." on the left, Inc/Dec, circle the final answer, cross off used numbers in a bank) and bring in none of your own;
 write less than you think, leaving blank space; a final answer about 15% bigger than the working. Each answer's size already
 varies a little (same_size: true turns that off); a document filled in several calls carries its memory on if each call is
-given the PDF the previous one saved (<pdf>.hw-memory.json). Read "Looking like THEIR page" in FOR-THE-AI.txt.
+given the PDF the previous one saved (<pdf>.hw-memory.json).
+Not a font: scrawl (0 to 1, default 0.35, also per answer) gives each letter its own size and lean and each line its own slant;
+angle_deg on an answer writes it diagonally (a margin note); circles are round loose loops; a long arrow curves by itself and
+"curve" (-1 to 1) sets how much. The pen stays one even width (the output is digital). Read "Looking like THEIR page" in FOR-THE-AI.txt.
 
 Big pages and picture pages: letter_height_pt defaults to 9.5 (right for letter/A4). On a slide-sized page (1920 or 2560 pt wide,
 a Canva export) scale it with the page, around 16 pt on a 2560 pt page, and compare an x with the print; fill_pdf warns when you do not.

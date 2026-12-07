@@ -230,6 +230,14 @@ Looking like THEIR page, not a generated one. Before you fill a worksheet, ask f
      - Every answer the same size. Each answer is now written a little bigger or smaller by itself (about 6%; same_size: true
        turns it off for one answer), and rows of hand-placed math differ a little too. Their conclusions are a bit bigger than
        their working: give a final answer's letter_height_pt about 15% more than the working's.
+     - One size and one slant everywhere reads as a font (compared with a writer's own fast class notes, Dec 7). Since then every
+       call has scrawl (0 to 1, default 0.35): each letter a little bigger or smaller and leaning its own way, now and then one
+       letter much bigger (only where the box has room for it, never on a one-line answer), and each line its own slant. Raise it
+       for quick side notes (an answer can carry its own "scrawl"), lower it for a neat final answer; 0 is the even writing of
+       before. A note squeezed into a margin or run diagonally beside a graph: give that answer "angle_deg" (positive rises to the
+       right, about 8 to 20). Circles are now round loose loops, not flat ovals, and a long arrow (over about 15 letter heights)
+       sweeps in a curve by itself; "curve" (-1 to 1) sets how much and to which side. The pen stays one even width: the output
+       is digital, like the person's note-taking app.
      - Since Dec 1 the engine also: avoids pasting the same recorded word or example in two answers of one fill_pdf or write_batch
        call (so give a page's answers in ONE call; when a document is filled in several calls, give each call the PDF the last
        one saved: its memory is in <that pdf>.hw-memory.json and is carried on), varies every copy of a digit a little, writes small fractions (1/2, x/2) and
@@ -241,7 +249,8 @@ Marks (fill_pdf "marks"): what a person does with a pen besides writing words. D
   answers may be left out when there are marks. All marks are checked before anything is drawn.
     circle     a loop round the target (a little bigger, a little tilted, not quite closed)    tick   a check mark in the target
     cross      an X in the target       underline  a line under it      strike  a line through it (crossing out)
-    box        a rectangle round it     arrow, line  from x1,y1 to x2,y2 (the arrow head is at x2,y2)
+    box        a rectangle round it     arrow, line  from x1,y1 to x2,y2 (the arrow head is at x2,y2); "curve" -1 to 1 bows it to one side, and a long
+               arrow curves a little by itself
     scribble   a word scribbled out (tight loops back and forth over it, the way the owner crosses out a mistake): aim it at a
                rectangle round a false start you wrote, e.g. {"page": 1, "type": "scribble", "x": 120, "y": 300, "width": 30,
                "height": 9}

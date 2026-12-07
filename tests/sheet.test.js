@@ -157,3 +157,24 @@ test('answers that share look.memory do not paste the same recorded word again; 
   }
   assert.ok(sameAlone > 0, 'without memory some pages paste the same "the" twice (what this fixes)');
 });
+
+test('box.angle writes the answer at a slant (rising to the right for a positive angle), inside its box', () => {
+  const box = (angle) => ({ page: 0, x: 0, y: 0, w: 400, h: 200, text: 'the quick brown fox jumps', kind: 'text', xhPt: 9.5, seed: 3, angle });
+  const flat = Sheet.layoutBox(style, box(0), Object.assign({ bounce: 0 }, look));
+  const up = Sheet.layoutBox(style, box(15), Object.assign({ bounce: 0 }, look));
+  const slope = (placed) => {
+    const pts = placed.layout.strokes.flatMap((s) => s.pts);
+    const xs = pts.map((p) => p.x);
+    const x0 = Math.min(...xs);
+    const x1 = Math.max(...xs);
+    const third = (x1 - x0) / 3;
+    const mean = (f) => {
+      const ys = pts.filter(f).map((p) => p.y);
+      return ys.reduce((a, b) => a + b, 0) / ys.length;
+    };
+    return (mean((p) => p.x > x1 - third) - mean((p) => p.x < x0 + third)) / (x1 - x0 - third);
+  };
+  assert.ok(Math.abs(slope(flat)) < 0.05, 'flat: ' + slope(flat).toFixed(3));
+  assert.ok(Math.abs(slope(up) + Math.tan((15 * Math.PI) / 180)) < 0.08, 'rises about 15 degrees (y is down): ' + slope(up).toFixed(3));
+  assert.ok(!up.tooWide && !up.tooTall, 'the box holds the turned writing');
+});

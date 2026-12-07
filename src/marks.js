@@ -54,11 +54,16 @@
     const cy = m.y + m.h / 2;
     // an ellipse through the rectangle's corners has radii 1.414 x half the sides; the extra covers the spiral and the wobble
     const rx = (m.w / 2) * 1.5 + 0.45 * xh;
-    const ry = (m.h / 2) * 1.5 + 0.38 * xh;
-    const tilt = jit(rng, 0.14);
+    let ry = (m.h / 2) * 1.5 + 0.38 * xh;
+    // A hand circles a word with a loop, not a flat oval: measured on a writer's notes, 0.8 to 1.6 wide for each 1 tall. Round a
+    // wide target the loop is made taller (it reaches a little above and below the word) rather than squashed flat.
+    const aspect = 1.25 + 0.35 * rng();
+    if (rx / ry > aspect) ry = rx / aspect;
+    const tilt = jit(rng, 0.26);
     const dir = rng() < 0.8 ? -1 : 1; // most people go round anticlockwise
     const a0 = -Math.PI / 2 + jit(rng, 0.6);
-    const sweep = 2 * Math.PI * (1.04 + 0.1 * rng());
+    // often a little past the start, now and then stopping just short of it
+    const sweep = 2 * Math.PI * (rng() < 0.3 ? 0.95 + 0.03 * rng() : 1.04 + 0.1 * rng());
     const k = (rng() < 0.5 ? -1 : 1) * (0.05 + 0.06 * rng()); // the end does not meet the start: it spirals in or out
     const n = Math.ceil((sweep * Math.max(rx, ry)) / 1);
     const nz = G.makeNoise(rng);
@@ -67,7 +72,7 @@
     for (let i = 0; i <= n; i++) {
       const t = i / n;
       const a = a0 + dir * sweep * t;
-      const f = 1 + k * (t - 0.5) + 0.025 * nz(ph + t * 5);
+      const f = 1 + k * (t - 0.5) + 0.045 * nz(ph + t * 5); // loopy: the radius wanders as the hand goes round
       const ex = rx * f * Math.cos(a);
       const ey = ry * f * Math.sin(a);
       ctrl.push([cx + ex * Math.cos(tilt) - ey * Math.sin(tilt), cy + ex * Math.sin(tilt) + ey * Math.cos(tilt)]);
@@ -177,7 +182,10 @@
   /** A line from (x1, y1) to (x2, y2); with `head`, two short strokes back from the tip at (x2, y2). */
   function line(m, rng, xh, head) {
     const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1);
-    const bow = jit(rng, 0.02) * len;
+    // m.curve (-1 to 1): how far the line bows out to one side, as a share of a quarter of its length. Without it a long arrow
+    // (over about 15 letter heights: a hand sweeps those in an arc) curves a little either way, and a short one is all but straight.
+    const sweepArrow = head && m.curve === undefined && len > 15 * xh;
+    const bow = m.curve !== undefined ? Math.max(-1, Math.min(1, Number(m.curve) || 0)) * 0.25 * len : sweepArrow ? (rng() < 0.5 ? -1 : 1) * (0.08 + 0.1 * rng()) * len : jit(rng, 0.02) * len;
     const nx = -(m.y2 - m.y1) / len;
     const ny = (m.x2 - m.x1) / len;
     const ctrl = [];
@@ -188,7 +196,8 @@
     }
     const out = [shape(ctrl, rng, { amp: 0.1 * xh, wave: 25, pin: true })];
     if (head) {
-      const back = Math.atan2(m.y1 - m.y2, m.x1 - m.x2);
+      // the head points back along the end of the shaft, which on a curved arrow is not the way back to its start
+      const back = Math.atan2(ctrl[7][1] - ctrl[8][1], ctrl[7][0] - ctrl[8][0]);
       const hl = Math.min(1.3 * xh * (0.9 + 0.2 * rng()), 0.45 * len);
       for (const side of [-1, 1]) {
         const a = back + side * ((24 + 8 * rng()) * Math.PI) / 180;

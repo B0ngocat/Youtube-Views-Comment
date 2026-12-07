@@ -53,6 +53,22 @@
    * (synth.layout's snapLines makes tall math's extra room whole line steps, so lines stay on rules.)
    * K is points per layout pixel, and the layout belongs at (box.x - dx * K, box.y - dy * K) in points.
    */
+  /**
+   * box.angle (degrees, positive rises to the right): the whole answer written at a slant across the page, as notes squeezed into a
+   * margin or run diagonally are. The layout's strokes are turned about the start of its first line, before it is fitted to the box
+   * (so the box holds the turned ink). Copies of the points; the layout object is this call's own.
+   */
+  function tilt(lay, deg) {
+    const a = (Math.max(-45, Math.min(45, Number(deg) || 0)) * Math.PI) / 180;
+    if (!a) return;
+    const px = Math.min(...lay.strokes.flatMap((st) => st.pts.map((p) => p.x)));
+    const py = lay.baselines[0] || 0;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    // y is down on the page: rising to the right is a turn the other way round
+    lay.strokes = lay.strokes.map((st) => Object.assign({}, st, { pts: st.pts.map((p) => ({ x: px + (p.x - px) * c + (p.y - py) * sn, y: py - (p.x - px) * sn + (p.y - py) * c, w: p.w })) }));
+  }
+
   function layoutBox(style, box, look) {
     const text = String(box.text || '');
     const wantXh = box.xhPt || DEFAULT_XH_PT;
@@ -77,15 +93,17 @@
           lineHeight: step ? step / xhPt : box.kind === 'math' ? 3.4 : 3, // text at 2.5 let descenders touch the next line; the owner's rows of working are about 3.3 apart
           snapLines: step ? true : undefined,
           sizeDrift: look && look.sizeDrift !== undefined ? look.sizeDrift : 0.35, // a short answer does not change size from word to word the way a page does
+          scrawlBig: h > 3.4 * xhPt, // scrawl's now-and-then much bigger letter only where there is room for it, not on an answer line
           seed: box.seed === undefined ? 1 : box.seed, // 0 is a seed too
           margin: 8,
         }, redoOpt)
       );
+      if (box.angle) tilt(lay, box.angle);
       const moved = R.fitLayout(lay, pad);
       const b = inkBounds(lay.strokes);
       // A box about one line tall is an answer line: the writing sits on its bottom edge (descenders cross it, as they
       // do on paper) instead of hanging from the top with a gap above the printed line.
-      const oneLine = box.kind !== 'math' && lay.baselines.length === 1 && h <= 3.4 * xhPt;
+      const oneLine = box.kind !== 'math' && !box.angle && lay.baselines.length === 1 && h <= 3.4 * xhPt;
       let dy = moved.dy; // the layout's origin is box.y - dy * K points from the top of the page
       if (step) {
         // every line sits on its rule: the first rule is the box's bottom edge, the others are `step` apart below it
