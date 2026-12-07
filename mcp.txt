@@ -8,15 +8,15 @@ It is read into memory and never sent anywhere.
 Everything, for someone starting from scratch (no password): the whole project, both servers and a setup guide.
 Give this to an AI assistant and tell it to read START-HERE.txt inside:
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-engine.zip
-  sha256sum handwriting-engine.zip     # should be 041f267a5da00ea0eee04794cb2cbe42c21d5df6cbb0063209adfaf315b422ae
+  sha256sum handwriting-engine.zip     # should be 4e8fcbfff74555fe25d4140a2b456f9bfe12b9ce10a300f400cd312707b3a3d9
   unzip handwriting-engine.zip
 
 Just the server
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp.js
-  sha256sum handwriting-mcp.js     # should be 2148a6cbbd722713228f576b312e2f9812cb53cbfb68b7ce2f2e2536ae52b747
+  sha256sum handwriting-mcp.js     # should be 99b3e67a60a4cba2805f8193abd07ac376bf8abd47799bfc6a49764cb26e958e
 
 A version that can also read and fill PDFs (2 MB) is https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp-pdf.js
-  sha256 77e06a88a866b57f18d1ff1c041bdd8b71e774dcaea62b604b8be822278c5d78
+  sha256 81e609b6d454de20fa89e9a3c20d1384540f60a62e12db7f094e7afe0df426cf
 
 Run it (speaks MCP over stdin/stdout). The owner's handwriting is published on the site, locked with a password, and this copy
 already knows where it is, so all it needs is the password, which the owner gives you:
@@ -86,7 +86,10 @@ the printed question now and then (circle part of it, marks on a printed graph);
 ("0 = ..." on the left, Inc/Dec, circle the final answer, cross off used numbers in a bank) and bring in none of your own;
 write less than you think, leaving blank space; a final answer about 15% bigger than the working. Each answer's size already
 varies a little (same_size: true turns that off); a document filled in several calls carries its memory on if each call is
-given the PDF the previous one saved (<pdf>.hw-memory.json). Read "Looking like THEIR page" in FOR-THE-AI.txt.
+given the PDF the previous one saved (<pdf>.hw-memory.json).
+Not a font: scrawl (0 to 1, default 0.35, also per answer) gives each letter its own size and lean and each line its own slant;
+angle_deg on an answer writes it diagonally (a margin note); circles are round loose loops; a long arrow curves by itself and
+"curve" (-1 to 1) sets how much. The pen stays one even width (the output is digital). Read "Looking like THEIR page" in FOR-THE-AI.txt.
 
 Big pages and picture pages: letter_height_pt defaults to 9.5 (right for letter/A4). On a slide-sized page (1920 or 2560 pt wide,
 a Canva export) scale it with the page, around 16 pt on a 2560 pt page, and compare an x with the print; fill_pdf warns when you do not.

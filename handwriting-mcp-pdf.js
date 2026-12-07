@@ -220,7 +220,7 @@ const PDF = !globalThis.__HW_NO_PDF__;
 const pdfLib = () => __req("vendor/pdf-lib.min.js");
 const inspectPdf = (bytes, o) => __req("mcp/pdfinfo.js").inspect(bytes, o);
 
-const LOOK = { messiness: 0.3, variation: 0.4, neatness: 0.5, wordReuse: 0.25, bounce: 1.5, slantDelta: 0, wordSpacing: 1 }; // the Write tab's defaults
+const LOOK = { messiness: 0.3, variation: 0.4, neatness: 0.5, wordReuse: 0.25, bounce: 1.5, slantDelta: 0, wordSpacing: 1, scrawl: 0.35 }; // the Write tab's defaults, and scrawl (the Write tab has none)
 const DEFAULT_INK = '#1749b3';
 
 function createTools(config) {
@@ -416,6 +416,9 @@ function createTools(config) {
     variation: clampNum(a.variation, 0, 1, LOOK.variation),
     neatness: clampNum(a.neatness, 0, 1, LOOK.neatness),
     bounce: clampNum(a.bounce, 0, 3, LOOK.bounce),
+    // scrawl: letters a little bigger or smaller and leaning their own way inside a line, and each line its own slant (synth
+    // scrawlUnit). 0 is the engine's even writing; the tools default to 0.35, because one size and one slant read as a font.
+    scrawl: clampNum(a.scrawl, 0, 1, LOOK.scrawl),
     wordReuse: clampNum(a.word_reuse, 0, 1, LOOK.wordReuse),
     slantDelta: LOOK.slantDelta,
     wordSpacing: LOOK.wordSpacing,
@@ -532,6 +535,7 @@ function createTools(config) {
     // a Notability page is 537.6 units wide (a 612 pt page) with 512 drawable: the text has to fit in about 460 of those units
     const box = { page: 0, x: 0, y: 0, w: clampNum(a.width_pt, 40, 1200, format === 'note' ? 520 : 400), h: 1e4, text: a.text, kind, xhPt: clampNum(a.letter_height_pt, 4, 40, XH0), seed: seedOf(a.seed).seed, auto: false };
     if (a.redo !== undefined) box.redo = redoOf(a.redo, '', kind);
+    if (a.angle_deg !== undefined) box.angle = clampNum(a.angle_deg, -45, 45, 0);
     const chk = checkPlain(style, a, kind);
     if (chk.missing.length) return { a, format, chk, missing: chk.missing };
     const placed = Sheet.layoutBox(style, box, Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory }));
@@ -854,6 +858,8 @@ function createTools(config) {
           seed: { type: 'integer', description: 'A whole number from 0 up (default 1). Another number gives another take of the same text: other examples of each letter and digit are chosen, so use it to re-roll a digit that came out badly. The same number always gives the same writing.' },
           neatness: { type: 'number', description: '0 to 1, higher is easier to read. Default 0.5.' },
           bounce: { type: 'number', description: 'Up and down: 0 to 3, default 1.5. A slight slide of each letter and word above or below the line, and a slow wave along it, so the line does not sit on a perfectly straight baseline. 0 is straight across.' },
+          scrawl: { type: 'number', description: 'How fast and uneven the hand is: 0 to 1, default 0.35. Each letter a little bigger or smaller and leaning its own way inside a line (now and then one letter much bigger), and each line its own slant, as quick notes are. 0 is even writing; 1 is hurried class notes.' },
+          angle_deg: { type: 'number', description: 'Write it at a slant across the page, in degrees (-45 to 45, positive rises to the right), as notes run diagonally into a margin. Default 0.' },
           messiness: { type: 'number', description: '0 to 1. Default 0.3.' },
           format: { type: 'string', enum: ['png', 'svg', 'both', 'note'], description: 'png (default) comes back as an image. svg comes back as text: the SVG markup itself, transparent, sized in points, ready to save as a .svg file or place on a page. both gives both. note makes a Notability note (.note) whose writing is real pen strokes that can be edited in Notability: it is saved to a file and also returned as an embedded file. width_pt then defaults to 520. Optional for note: pen_width, left, top (in note units; top is measured down from the top of the page). The SVG file is saved either way.' },
           pen_width: { type: 'number', description: 'format note only: the pen width in note units. Default 1.05 (about a Notability pen at thickness 3).' },
@@ -881,6 +887,7 @@ function createTools(config) {
           ink: { type: 'string' },
           neatness: { type: 'number' },
           bounce: { type: 'number' },
+          scrawl: { type: 'number' },
           pen_pt: { type: 'number', description: 'The pen width in points; see write_text.' },
           hand: { type: 'boolean' },
           messiness: { type: 'number' },
@@ -954,6 +961,7 @@ function createTools(config) {
           ink: { type: 'string', description: 'Pen colour as #rrggbb. Default #1749b3.' },
           neatness: { type: 'number' },
           bounce: { type: 'number' },
+          scrawl: { type: 'number' },
           pen_pt: { type: 'number', description: 'The pen width in points (0.2 to 5), the same for every answer and mark whatever its letter height, also when an answer is shrunk to fit. Default 1.14, or what the server was started with (--pen-pt).' },
           hand: { type: 'boolean', description: 'Math rows placed by hand (default true): see write_text.' },
           notability: { type: 'boolean', description: 'Also save a Notability note (<name>-filled.note) with the PDF as its pages and the answers on top as pen strokes that can be edited in Notability. Default false.' },
@@ -972,6 +980,7 @@ function createTools(config) {
                 points: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the critical numbers in order, as math ("-1", "0", "\\frac{\\pi}{6}"). Evenly spaced along the line.' },
                 signs: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the sign of the derivative on each piece, one more than points ("+", "-", "+"). Leave a piece empty with "".' },
                 label: { type: 'string', description: "sign_chart: optional name at the left end, as math (f' or f'')." },
+                curve: { type: 'number', description: 'arrow and line: how far it bows to one side, -1 to 1 (a quarter of its length at 1; the sign picks the side). Without it an arrow longer than about 15 letter heights sweeps in a gentle curve by itself, as a hand draws one across a page, and a shorter one is nearly straight.' },
                 text: { type: 'string', description: 'Aim at this printed text (found on that page; exact first, then ignoring case and extra spaces), instead of a rectangle. For example "B)".' },
                 nth: { type: 'integer', description: 'With text: which match on the page, from 1 (reading order). Default 1; the report says when there were more matches.' },
                 x: { type: 'number' },
@@ -1009,6 +1018,8 @@ function createTools(config) {
                 letter_height_pt: { type: 'number' },
                 seed: { type: 'integer', description: 'A whole number from 0 up. Without one, each answer gets its own seed from where it sits on the page, so no two answers open alike (the report says which). Another number is another take of this answer (other examples of each letter and digit): use it to re-roll a digit that came out badly. If a digit has only one or two clean examples the report says so: another seed can give the same one again.' },
                 redo: REDO_SCHEMA,
+                angle_deg: { type: 'number', description: 'Write this answer at a slant, in degrees (-45 to 45, positive rises to the right): a note squeezed diagonally into a margin or beside a graph. The box holds the turned writing. Default 0.' },
+                scrawl: { type: 'number', description: 'This answer\'s own scrawl (0 to 1), instead of the call\'s: a quick side note can be scrawlier than the main working.' },
                 same_size: { type: 'boolean', description: 'true: write this answer at exactly letter_height_pt. By default each answer is written a little bigger or smaller (about 6%, at most 10%, from its seed), as a hand does from one answer to the next; the report gives the size used.' },
                 stagger: { type: 'boolean', description: 'true: start this answer a little in from the left (differently on every answer, the right edge stays), so answers do not all start on one vertical line.' },
                 shrink_to_fit: { type: 'boolean', description: 'Last resort when wrapping and growing are not enough: make the letters smaller, down to min_size_ratio. Default true. false: never shrink (it wraps and grows, and reports DOES NOT FIT if that is not enough).' },
@@ -1065,6 +1076,7 @@ function createTools(config) {
           const kind = kindOf(ans);
           const box = { page, x: pl.x, y, w: pl.width, h, lineStep: pl.step || undefined, text: ans.text, kind, xhPt: ans.letter_height_pt ? clampNum(ans.letter_height_pt, 4, 40, XH0) : XH0, seed: ans.seed === undefined || ans.seed === null || ans.seed === '' ? placeSeed(page, pl.x, y, ans.text) : seedOf(ans.seed, where).seed, auto: ans.shrink_to_fit !== false, minRatio: clampNum(ans.min_size_ratio, 0.3, 1, 0.8) };
           if (ans.same_size !== true) box.xhPt = sizeVary(box.xhPt, box.seed);
+          if (ans.angle_deg !== undefined) box.angle = clampNum(ans.angle_deg, -45, 45, 0);
           if (ans.redo !== undefined) box.redo = redoOf(ans.redo, where, kind);
           if (ans.stagger === true || a.stagger === true) {
             // start a little in from the left, differently on every answer, and keep the right edge where it was
@@ -1110,7 +1122,8 @@ function createTools(config) {
             problems.push({ where: label, missing: chk.missing });
             return;
           }
-          const placed = layoutWithRedo(where, style, box, look);
+          // an answer's own scrawl wins over the call's (the memory object is shared, so the page still remembers across answers)
+          const placed = layoutWithRedo(where, style, box, ans.scrawl === undefined ? look : Object.assign({}, look, { scrawl: clampNum(ans.scrawl, 0, 1, look.scrawl) }));
           if (kind !== 'text' && placed.unknown.length) texProblems.push({ where: label, text: ans.text, unknown: placed.unknown });
           const gone = kind !== 'text' ? mathMissing(ans.text, placed) : placed.missing.map((ch) => ({ ch, code: 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'), words: wordsWith(ans.text, ch), standIn: false }));
           if (gone.length) {
@@ -3619,6 +3632,22 @@ module.exports = { createTools };
    * (synth.layout's snapLines makes tall math's extra room whole line steps, so lines stay on rules.)
    * K is points per layout pixel, and the layout belongs at (box.x - dx * K, box.y - dy * K) in points.
    */
+  /**
+   * box.angle (degrees, positive rises to the right): the whole answer written at a slant across the page, as notes squeezed into a
+   * margin or run diagonally are. The layout's strokes are turned about the start of its first line, before it is fitted to the box
+   * (so the box holds the turned ink). Copies of the points; the layout object is this call's own.
+   */
+  function tilt(lay, deg) {
+    const a = (Math.max(-45, Math.min(45, Number(deg) || 0)) * Math.PI) / 180;
+    if (!a) return;
+    const px = Math.min(...lay.strokes.flatMap((st) => st.pts.map((p) => p.x)));
+    const py = lay.baselines[0] || 0;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    // y is down on the page: rising to the right is a turn the other way round
+    lay.strokes = lay.strokes.map((st) => Object.assign({}, st, { pts: st.pts.map((p) => ({ x: px + (p.x - px) * c + (p.y - py) * sn, y: py - (p.x - px) * sn + (p.y - py) * c, w: p.w })) }));
+  }
+
   function layoutBox(style, box, look) {
     const text = String(box.text || '');
     const wantXh = box.xhPt || DEFAULT_XH_PT;
@@ -3643,15 +3672,17 @@ module.exports = { createTools };
           lineHeight: step ? step / xhPt : box.kind === 'math' ? 3.4 : 3, // text at 2.5 let descenders touch the next line; the owner's rows of working are about 3.3 apart
           snapLines: step ? true : undefined,
           sizeDrift: look && look.sizeDrift !== undefined ? look.sizeDrift : 0.35, // a short answer does not change size from word to word the way a page does
+          scrawlBig: h > 3.4 * xhPt, // scrawl's now-and-then much bigger letter only where there is room for it, not on an answer line
           seed: box.seed === undefined ? 1 : box.seed, // 0 is a seed too
           margin: 8,
         }, redoOpt)
       );
+      if (box.angle) tilt(lay, box.angle);
       const moved = R.fitLayout(lay, pad);
       const b = inkBounds(lay.strokes);
       // A box about one line tall is an answer line: the writing sits on its bottom edge (descenders cross it, as they
       // do on paper) instead of hanging from the top with a gap above the printed line.
-      const oneLine = box.kind !== 'math' && lay.baselines.length === 1 && h <= 3.4 * xhPt;
+      const oneLine = box.kind !== 'math' && !box.angle && lay.baselines.length === 1 && h <= 3.4 * xhPt;
       let dy = moved.dy; // the layout's origin is box.y - dy * K points from the top of the page
       if (step) {
         // every line sits on its rule: the first rule is the box's bottom edge, the others are `step` apart below it
@@ -4234,6 +4265,11 @@ module.exports = { createTools };
       const y = (p.y - cy) * sy + bend * Math.sin(2.3 * (p.x - cx) + ph2);
       return { ...p, x: cx + x * c - y * sn + sh * y, y: cy + y * c + x * sn };
     };
+    return remapUnit(u, map, c, sn);
+  }
+
+  /** A copy of a unit with every point moved by map (entry and exit directions turned by the angle whose cos and sin are given). */
+  function remapUnit(u, map, c, sn) {
     const dir = (e) => {
       const m = map({ x: e.x, y: e.y });
       const dx = e.dx * c - e.dy * sn;
@@ -4257,6 +4293,24 @@ module.exports = { createTools };
     return { ...u, _prof: undefined, strokes, marks, entry: dir(u.entry), exit: dir(u.exit), box: { minX, maxX, minY, maxY }, jittered: true };
   }
 
+  /**
+   * opts.scrawl (0..1): fast notes on paper. Each letter its own size (about 14% x scrawl, now and then one half again to nearly
+   * twice as big, as a 6 next to a small k in someone's class notes) and its own lean (about 5 degrees x scrawl), scaled about its
+   * left foot so it stays on the line. A copy, never the cached unit; from the word's scrawl stream, so the letters chosen and their
+   * spacing stream are the same as without it.
+   */
+  function scrawlUnit(u, rng, k, big) {
+    let size = Math.exp(0.14 * k * G.gaussian(rng));
+    const jump = rng() < 0.05 * k; // drawn either way, so turning big letters off changes nothing else
+    const amount = 1.45 + 0.45 * rng();
+    if (jump && big !== false) size *= amount;
+    size = Math.max(0.6, Math.min(2, size));
+    const lean = 0.09 * k * G.gaussian(rng);
+    const x0 = u.box.minX;
+    const map = (p) => ({ ...p, x: x0 + (p.x - x0) * size + lean * p.y * size, y: p.y * size });
+    return remapUnit(u, map, 1, 0);
+  }
+
   function assemble(choices, liftGap, clearance, rng, gaps) {
     const out = [];
     const joins = []; // where letters were bridged (kept so tests can check the joins are smooth)
@@ -4265,7 +4319,8 @@ module.exports = { createTools };
     let wander = 0; // opts.bounce: the slow up and down along the word (see ly)
     const spans = []; // where each letter's ink starts and ends, along the word
     for (const ch of choices) {
-      const u = ch.thin && !ch.flip && !ch.accent ? jitterUnit(ch.unit, rng, ch.thin) : ch.flip ? turnedUnit(ch.unit) : ch.unit;
+      let u = ch.thin && !ch.flip && !ch.accent ? jitterUnit(ch.unit, rng, ch.thin) : ch.flip ? turnedUnit(ch.unit) : ch.unit;
+      if (gaps && gaps.scrawl > 0 && u.strokes.length) u = scrawlUnit(u, gaps.srng, gaps.scrawl, gaps.scrawlBig);
       const sc = ch.scale;
       let conn = !!prev && prev.unit.exit.mid && u.entry.mid && prev.sc === 1 && sc === 1;
       // a little up and down from letter to letter (opts.bounce); a letter that carries on a recorded one keeps its lift.
@@ -4535,7 +4590,7 @@ module.exports = { createTools };
     // same four 2s again and again, copies to the pixel. Each use gets a smaller turn, stretch and bend of its own.
     for (const c of choices) if (!c.flip && !c.accent && !c.thin && /[0-9]/.test(c.unit.ch)) c.thin = 0.8;
     const arng = G.mulberry32((seed ^ 0x9e3779b9) >>> 0);
-    const strokes = assemble(choices, style.liftGap, style.clearance, arng, { digit: style.digitClearance, dot: style.dotClearance, bounce: ctx.bounce, brng: ctx.bounce > 0 ? G.mulberry32((seed ^ 0x5bd1e995) >>> 0) : null });
+    const strokes = assemble(choices, style.liftGap, style.clearance, arng, { digit: style.digitClearance, dot: style.dotClearance, bounce: ctx.bounce, brng: ctx.bounce > 0 ? G.mulberry32((seed ^ 0x5bd1e995) >>> 0) : null, scrawl: ctx.scrawl || 0, scrawlBig: ctx.scrawlBig, srng: ctx.scrawl > 0 ? G.mulberry32((seed ^ 0x6a09e667) >>> 0) : null });
     const spans = strokes.spans;
     deform(strokes, arng, ctx.messiness, !ctx.rhythm);
     const b = bounds(strokes);
@@ -4788,7 +4843,7 @@ module.exports = { createTools };
     // measured, 0 is none, above 30% exaggerates.
     const R = style.rhythm && style.rhythm.learned ? style.rhythm : null;
     const k = R ? Math.min(3.5, Math.max(0, o.messiness / 0.3)) : 0;
-    const ctx = { variation: o.variation, messiness: o.messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: !!o.fallbackGlyphs, rhythm: !!R, wordReuse: o.wordReuse, wordUse: new Map(), neat: 4 * o.neatness, bounce: o.bounce };
+    const ctx = { variation: o.variation, messiness: o.messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: !!o.fallbackGlyphs, rhythm: !!R, wordReuse: o.wordReuse, wordUse: new Map(), neat: 4 * o.neatness, bounce: o.bounce, scrawl: Math.max(0, Math.min(1, Number(o.scrawl) || 0)), scrawlBig: o.scrawlBig };
     remember(ctx, o.memory);
     const xh = o.xh;
     const margin = o.margin != null ? o.margin : xh * 1.2;
@@ -4833,11 +4888,18 @@ module.exports = { createTools };
     // and it rises a little to the right, as the owner's rows do on paper (1 to 2 degrees; y is down here, so up is negative)
     const rise = () => (hrng && !o.snapLines ? -(0.012 + 0.01 * G.gaussian(hrng)) : 0); // not on printed ruled lines: it follows them
     slope += rise();
+    // opts.scrawl: each line leans its own way (about 3 degrees x scrawl) and tilts a little more, as fast notes do. Its own stream.
+    const lrng = ctx.scrawl > 0 ? G.mulberry32(((Number(o.seed) || 1) ^ 0x3c6ef372) >>> 0) : null;
+    const lineLean = () => (lrng ? 0.05 * ctx.scrawl * G.gaussian(lrng) : 0);
+    const lineTilt = () => (lrng && !o.snapLines ? 0.015 * ctx.scrawl * G.gaussian(lrng) : 0);
+    let lean = lineLean();
+    slope += lineTilt();
     const newLine = () => {
       line++;
       x = margin + (hrng ? (hrng() * 2 - 1) * 0.35 * xh : 0);
       lineStart = x;
-      slope = pickSlope() + rise();
+      slope = pickSlope() + rise() + lineTilt();
+      lean = lineLean();
       wordOff = 0;
       liftState = 0;
       lastGap = null;
@@ -4872,6 +4934,7 @@ module.exports = { createTools };
           sc = Math.exp(sizeState);
           tanW = Math.tan(style.slant + (o.slantDelta * Math.PI) / 180 + R.slantSd * k * G.gaussian(rng));
         }
+        if (lean) tanW = Math.tan(Math.atan(tanW) + lean);
         const pxStrokes = w.strokes.map((s) => ({
           taperStart: s.taperStart,
           taperEnd: s.taperEnd,
@@ -5630,7 +5693,7 @@ module.exports = { createTools };
   function createEngine(style, rng, opts) {
     const messiness = opts.messiness;
     // wordReuse: a word the writer recorded (dy, dx, x, 12) is written back from their own strokes, as in plain text
-    const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map(), ids: [], runs: [], runNo: 0 }; // ids: the examples written, in order (a redo compares them)
+    const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map(), ids: [], runs: [], runNo: 0, scrawl: Math.max(0, Math.min(1, Number(opts.scrawl) || 0)), scrawlBig: opts.scrawlBig }; // ids: the examples written, in order (a redo compares them)
     Y.remember(ctx, opts.memory); // what earlier answers on the page used (synth.remember)
     const sample = Y.synthWord(style, 'x', G.mulberry32(1), { variation: 0, messiness: 0, usage: new Map(), missing: new Set(), rhythm: true });
     const ws = sample ? sample.strokes.flatMap((s) => s.pts.map((p) => p.w)).sort((a, b) => a - b) : [1.2];
@@ -7455,11 +7518,16 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
     const cy = m.y + m.h / 2;
     // an ellipse through the rectangle's corners has radii 1.414 x half the sides; the extra covers the spiral and the wobble
     const rx = (m.w / 2) * 1.5 + 0.45 * xh;
-    const ry = (m.h / 2) * 1.5 + 0.38 * xh;
-    const tilt = jit(rng, 0.14);
+    let ry = (m.h / 2) * 1.5 + 0.38 * xh;
+    // A hand circles a word with a loop, not a flat oval: measured on a writer's notes, 0.8 to 1.6 wide for each 1 tall. Round a
+    // wide target the loop is made taller (it reaches a little above and below the word) rather than squashed flat.
+    const aspect = 1.25 + 0.35 * rng();
+    if (rx / ry > aspect) ry = rx / aspect;
+    const tilt = jit(rng, 0.26);
     const dir = rng() < 0.8 ? -1 : 1; // most people go round anticlockwise
     const a0 = -Math.PI / 2 + jit(rng, 0.6);
-    const sweep = 2 * Math.PI * (1.04 + 0.1 * rng());
+    // often a little past the start, now and then stopping just short of it
+    const sweep = 2 * Math.PI * (rng() < 0.3 ? 0.95 + 0.03 * rng() : 1.04 + 0.1 * rng());
     const k = (rng() < 0.5 ? -1 : 1) * (0.05 + 0.06 * rng()); // the end does not meet the start: it spirals in or out
     const n = Math.ceil((sweep * Math.max(rx, ry)) / 1);
     const nz = G.makeNoise(rng);
@@ -7468,7 +7536,7 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
     for (let i = 0; i <= n; i++) {
       const t = i / n;
       const a = a0 + dir * sweep * t;
-      const f = 1 + k * (t - 0.5) + 0.025 * nz(ph + t * 5);
+      const f = 1 + k * (t - 0.5) + 0.045 * nz(ph + t * 5); // loopy: the radius wanders as the hand goes round
       const ex = rx * f * Math.cos(a);
       const ey = ry * f * Math.sin(a);
       ctrl.push([cx + ex * Math.cos(tilt) - ey * Math.sin(tilt), cy + ex * Math.sin(tilt) + ey * Math.cos(tilt)]);
@@ -7578,7 +7646,10 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
   /** A line from (x1, y1) to (x2, y2); with `head`, two short strokes back from the tip at (x2, y2). */
   function line(m, rng, xh, head) {
     const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1);
-    const bow = jit(rng, 0.02) * len;
+    // m.curve (-1 to 1): how far the line bows out to one side, as a share of a quarter of its length. Without it a long arrow
+    // (over about 15 letter heights: a hand sweeps those in an arc) curves a little either way, and a short one is all but straight.
+    const sweepArrow = head && m.curve === undefined && len > 15 * xh;
+    const bow = m.curve !== undefined ? Math.max(-1, Math.min(1, Number(m.curve) || 0)) * 0.25 * len : sweepArrow ? (rng() < 0.5 ? -1 : 1) * (0.08 + 0.1 * rng()) * len : jit(rng, 0.02) * len;
     const nx = -(m.y2 - m.y1) / len;
     const ny = (m.x2 - m.x1) / len;
     const ctrl = [];
@@ -7589,7 +7660,8 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
     }
     const out = [shape(ctrl, rng, { amp: 0.1 * xh, wave: 25, pin: true })];
     if (head) {
-      const back = Math.atan2(m.y1 - m.y2, m.x1 - m.x2);
+      // the head points back along the end of the shaft, which on a curved arrow is not the way back to its start
+      const back = Math.atan2(ctrl[7][1] - ctrl[8][1], ctrl[7][0] - ctrl[8][0]);
       const hl = Math.min(1.3 * xh * (0.9 + 0.2 * rng()), 0.45 * len);
       for (const side of [-1, 1]) {
         const a = back + side * ((24 + 8 * rng()) * Math.PI) / 180;
