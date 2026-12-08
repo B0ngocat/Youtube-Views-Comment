@@ -8,15 +8,15 @@ It is read into memory and never sent anywhere.
 Everything, for someone starting from scratch (no password): the whole project, both servers and a setup guide.
 Give this to an AI assistant and tell it to read START-HERE.txt inside:
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-engine.zip
-  sha256sum handwriting-engine.zip     # should be b97560a6423c5c5d2ab86a3786166d526d4dae76c317d17c2ac9976e93f90b49
+  sha256sum handwriting-engine.zip     # should be 0fa678eabf8167bab935f1b5e15d7e22176abff6a5c1d56156eaf4f736c4adb5
   unzip handwriting-engine.zip
 
 Just the server
   curl -fsSLO https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp.js
-  sha256sum handwriting-mcp.js     # should be 35a57f6cffea717baaebd15df8fc6620d08c327abb95f33961f5b37e3fd07f7a
+  sha256sum handwriting-mcp.js     # should be 7ef5d401bca627064fb50a7a6f04ca709199a4ee333eadd1c5571266d12c8e13
 
 A version that can also read and fill PDFs (2 MB) is https://b0ngocat.github.io/Youtube-Views-Comment/handwriting-mcp-pdf.js
-  sha256 04c32eb965f64c6203ee246e59d87c4d1b969ad650d2dc99f55ac44f5da34df3
+  sha256 beabc2fef8592054620212e3aa0355e5b5032eff783813b6b141cf8e7618c9c0
 
 Run it (speaks MCP over stdin/stdout). The owner's handwriting is published on the site, locked with a password, and this copy
 already knows where it is, so all it needs is the password, which the owner gives you:
@@ -58,6 +58,7 @@ seed (write_text, write_batch, each fill_pdf answer): a whole number from 0 (a f
 another take. For digits it picks another of the person's clean examples: re-roll one bad digit by changing that answer's seed.
 redo (write_text, each write_batch item, each fill_pdf answer): [{word: "9.81", nth, take}] draws only that word again (another example of its letters; take 1 is another drawing, take 2 yet another) and keeps every other word's letters as they were. In kind mixed a piece of math is one word (its TeX, or math: 2); In kind math, word is a written run as it appears in the TeX ("9.81" in F = 9.81 \times 4.5); in kind mixed {math: 1, word: "9.81"} redoes a run inside that piece.
 Own size and pen: letter_height_pt and pen_pt (points; the pen does not thin with smaller letters) on every call, or --letter-pt / --pen-pt when the server starts. Worked math: one row per step with \\ and & before each = (f(x) &= ... \\ &= ...); rows are placed by hand (hand: false for ruler straight). Compare with a page the person wrote: show the working, not answer-key notes.
+Multiple choice: fill_pdf "questions": [{page, number, choice, work?, kind?, sign_chart?}]. You say what to write; the tool places it as the person does (circles the chosen letter, short working beside the question, longer working under the choices, a long line from the working to a circled letter off to its right). Working is one to three short rows, no words; some questions get only the circle.
 fill_pdf preview: "digits" | "all": a small picture of each answer's ink (5 to 10 KB) to check digits without rendering pages.
 Math TeX: only commands listed by handwriting_status {math_help: true} work (\Rightarrow \implies \iff \in \cup \bar{x} \vec{v} y' ...);
 others are refused with suggestions, never written out as words.

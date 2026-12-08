@@ -16,7 +16,7 @@ const __defs = {
  *
  * --format svg (or HANDWRITING_FORMAT=svg) makes write_text return SVG markup instead of a PNG unless a call asks otherwise.
  * --letter-pt 6.5 and --pen-pt 1.1 (or HANDWRITING_LETTER_PT, HANDWRITING_PEN_PT) are the person's own letter height and pen width
- * in points, used by every call that does not give letter_height_pt / pen_pt (defaults 9.5 and 1.14).
+ * in points, used by every call that does not give letter_height_pt / pen_pt (defaults 9.5 and 0.95).
  *
  * Samples can also be the sealed file the site publishes: --samples-url <address> (or --samples with a downloaded copy)
  * and --password <password> (or HANDWRITING_PASSWORD, which keeps it out of the process list).
@@ -169,7 +169,7 @@ function main() {
     samplesUrl: argValue(argv, '--samples-url') || process.env.HANDWRITING_URL || globalThis.__HW_DEFAULT_SAMPLES_URL__,
     format: argValue(argv, '--format') || process.env.HANDWRITING_FORMAT, // png (default), svg, both or note: what write_text returns unless asked
     letterPt: argValue(argv, '--letter-pt') || process.env.HANDWRITING_LETTER_PT, // this person's lowercase letter height in points (default 9.5)
-    penPt: argValue(argv, '--pen-pt') || process.env.HANDWRITING_PEN_PT, // their pen's width in points (default 1.14)
+    penPt: argValue(argv, '--pen-pt') || process.env.HANDWRITING_PEN_PT, // their pen's width in points (default 0.95)
     password: argValue(argv, '--password') || process.env.HANDWRITING_PASSWORD,
     out: argValue(argv, '--out') || process.env.HANDWRITING_OUT,
     cache: argv.includes('--no-cache') ? false : argValue(argv, '--cache') || process.env.HANDWRITING_CACHE,
@@ -216,10 +216,12 @@ const Marks = __req("src/marks.js");
 const G = __req("src/geometry.js");
 const Anchors = __req("mcp/anchors.js");
 const Placing = __req("mcp/placing.js");
+const Questions = __req("mcp/questions.js");
 const PDF = !globalThis.__HW_NO_PDF__;
 const pdfLib = () => __req("vendor/pdf-lib.min.js");
 const inspectPdf = (bytes, o) => __req("mcp/pdfinfo.js").inspect(bytes, o);
 
+const PEN_DEFAULT = 0.95; // points (see PEN0)
 const LOOK = { messiness: 0.3, variation: 0.4, neatness: 0.5, wordReuse: 0.25, bounce: 1.5, slantDelta: 0, wordSpacing: 1, scrawl: 0.35 }; // the Write tab's defaults, and scrawl (the Write tab has none)
 const DEFAULT_INK = '#1749b3';
 
@@ -309,12 +311,12 @@ function createTools(config) {
   }
 
   /**
-   * The letter height an answer is written at: a little off the one asked for, from its own seed (about 6%, at most 10%). Every answer
+   * The letter height an answer is written at: a little off the one asked for, from its own seed (about 9%, at most 15%; it was 6% and 10%, and in a blind test the owner's answer was clearly bigger than ours). Every answer
    * on an AI's page was exactly 7.5 pt; on the owner's own pages one row of working has 8 pt digits and the next 12.
    */
   function sizeVary(xhPt, seed) {
     const g = G.gaussian(G.mulberry32(((Number(seed) || 0) ^ 0x3c6ef372) >>> 0));
-    return Math.round(xhPt * Math.max(0.9, Math.min(1.1, 1 + 0.06 * g)) * 100) / 100;
+    return Math.round(xhPt * Math.max(0.85, Math.min(1.15, 1 + 0.09 * g)) * 100) / 100;
   }
 
   // ---- what earlier answers of the same document used (synth.remember), kept between calls --------------------------------
@@ -428,7 +430,9 @@ function createTools(config) {
   // HANDWRITING_PEN_PT): every call then uses them unless it says otherwise. The pen is in points and does not shrink with the
   // letters: a person who writes small does not use a thinner pen, and neither does an answer squeezed into its box.
   const XH0 = clampNum(config.letterPt, 4, 40, Sheet.DEFAULT_XH_PT);
-  const PEN0 = clampNum(config.penPt, 0.2, 5, Sheet.PEN_PER_XH * Sheet.DEFAULT_XH_PT);
+  // 0.95 pt by default: the owner's iPad pen measures 0.93 (their Derivatives #3, same method as ours: 1.02 measured on their ink
+  // against 1.25 on ours at 1.14) and a friend's pages 0.8. At 1.14 our ink read as bolder than theirs in a blind test.
+  const PEN0 = clampNum(config.penPt, 0.2, 5, PEN_DEFAULT);
   const penLook = (a) => ({ penPt: clampNum(a.pen_pt, 0.2, 5, PEN0) });
   // An em dash in a piece of writing is refused: it is the first thing that makes a fill read as machine text, and some assignments ban it outright.
   const EM_DASH = /\u2014/;
@@ -671,6 +675,86 @@ function createTools(config) {
     return lines;
   }
 
+  // ---- whole questions (fill_pdf `questions`): the AI says what, the owner's habits say where (mcp/questions.js) ----------------
+  /**
+   * Turns each question into an answer (its working), a circle round the chosen letter and, if asked, a sign chart, placed as the
+   * owner places them. Returns {lines: report lines, links: [{answer, label, seed}] for connectQuestions}.
+   */
+  function expandQuestions(a, printed, sizes) {
+    const list = Array.isArray(a.questions) ? a.questions : [];
+    const out = { lines: [], links: [] };
+    if (!list.length) return out;
+    if (!printed) throw new Error('questions: cannot read the printed text of this PDF to find the questions; place the answers with x and y instead.');
+    if (!Array.isArray(a.marks)) a.marks = [];
+    list.forEach((qa, i) => {
+      const where = `question ${i + 1}`;
+      const q0 = qa || {};
+      const page = Math.round(Number(q0.page)) - 1;
+      if (!(page >= 0 && page < sizes.length)) throw new Error(`${where}: page ${q0.page} does not exist (the PDF has ${sizes.length}).`);
+      const number = Math.round(Number(q0.number));
+      if (!(number >= 0)) throw new Error(`${where}: number is the question's printed number (4 for "4."), and it is missing.`);
+      const pg = printed[page];
+      const q = Questions.findQuestion(pg, number, sizes[page]);
+      if (!q) {
+        const nums = Questions.questionNumbers(pg, sizes[page]);
+        throw new Error(`${where}: there is no question ${number}. on page ${page + 1}. ${nums.length ? 'The numbers printed at the left of that page are ' + nums.join(', ') + '.' : 'No numbered questions were found on that page: place the answer with x and y.'}`);
+      }
+      const name = `${where} (${number}., page ${page + 1})`;
+      const said = [];
+      const seed = q0.seed === undefined || q0.seed === null || q0.seed === '' ? placeSeed(page, q.x, q.y, 'question ' + number) : seedOf(q0.seed, where).seed;
+      const xh = q0.letter_height_pt ? clampNum(q0.letter_height_pt, 4, 40, XH0) : XH0;
+      let label = null;
+      if (q0.choice !== undefined && q0.choice !== null && q0.choice !== '') {
+        const letter = String(q0.choice).replace(/[()\s]/g, '').toUpperCase();
+        const c = q.choices.find((k) => k.letter === letter);
+        if (!c) throw new Error(`${where}: question ${number} has no choice (${letter}) printed on page ${page + 1}${q.choices.length ? '; its choices are ' + q.choices.map((k) => '(' + k.letter + ')').join(' ') : ''}.`);
+        label = c.rect;
+        a.marks.push({ page: page + 1, type: 'circle', x: label.x, y: label.y, width: label.w, height: label.h, letter_height_pt: xh, seed: seed + 7 });
+        said.push(`circled (${letter})`);
+      }
+      const work = typeof q0.work === 'string' ? q0.work.trim() : '';
+      const chart = q0.sign_chart && typeof q0.sign_chart === 'object' ? q0.sign_chart : null;
+      if (!work && !label) throw new Error(`${where}: give the working (work), the chosen letter (choice), or both.`);
+      if (work || chart) {
+        const kind = q0.kind === 'text' || q0.kind === 'mixed' ? q0.kind : 'math';
+        const est = Questions.estimate(work || ' ', xh, kind);
+        const chartW = chart ? clampNum(chart.width, 6 * xh, 300, 11 * xh) : 0;
+        const side = kind === 'math' && /\\\\(?!>)/.test(work) ? Questions.estimate(work, xh, kind, true) : null;
+        const at = Questions.placeWork(q, est, sizes[page], { xh, seed, chart: chartW, place: q0.place, side });
+        if (!at) throw new Error(`${where}: there is no free space next to or under question ${number} for the working; place it with answers (x, y) instead.`);
+        if (chart) {
+          a.marks.push(Object.assign({ page: page + 1, type: 'sign_chart', x: at.chartAt ? at.chartAt.x : at.x, y: at.chartAt ? at.chartAt.y : at.y + 3 * xh, width: chartW, letter_height_pt: xh, seed: seed + 11 }, { points: chart.points, signs: chart.signs, label: chart.label }));
+          said.push('a sign chart');
+        }
+        if (work) {
+          const idx = a.answers.length;
+          a.answers.push({ page: page + 1, x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10, width: Math.round(at.w * 10) / 10, height: Math.round(at.h * 10) / 10, text: at.side ? work.replace(/\\\\(?!>)/g, '\\\\>') : work, kind, letter_height_pt: q0.letter_height_pt, seed: seed + 3 });
+          said.unshift(`working ${at.where === 'beside' ? 'beside the question' : 'under the choices'} (answer ${idx + 1})`);
+          if (label && q0.line !== false) out.links.push({ answer: idx, page, label, seed, force: q0.line === true, name });
+        }
+      }
+      out.lines.push(`${name}: ${said.join(', ')}.`);
+    });
+    return out;
+  }
+
+  /** The line from a question's working to its circled letter, when the letter is off to the right (Questions.connector). */
+  function connectQuestions(a, asked, inks) {
+    const lines = [];
+    for (const link of asked.links) {
+      const ink = inks.find((k) => k.answer === link.answer);
+      if (!ink || !ink.boxes.length) continue;
+      const x0 = Math.min(...ink.boxes.map((b) => b.x0));
+      const y0 = Math.min(...ink.boxes.map((b) => b.y0));
+      const box = { x: x0, y: y0, w: Math.max(...ink.boxes.map((b) => b.x1)) - x0, h: Math.max(...ink.boxes.map((b) => b.y1)) - y0 };
+      const ln = Questions.connector(box, link.label, link.seed);
+      if (!ln) continue;
+      a.marks.push(Object.assign({ page: link.page + 1, type: 'line', seed: link.seed + 13 }, ln));
+      lines.push(`${link.name}: a line from the end of the working towards the circled letter (line: false leaves it out).`);
+    }
+    return lines;
+  }
+
   // ---- pen marks (fill_pdf `marks`) ---------------------------------------------------------------
   const MARK_WORD = { circle: 'round', box: 'round', underline: 'under', strike: 'through', tick: 'on', cross: 'on', scribble: 'over' };
   const r1m = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -700,6 +784,8 @@ function createTools(config) {
         if (!inPage(x1, y1, 0, 0) || !inPage(x2, y2, 0, 0)) throw new Error(`${where}: the ${mk.type} from (${x1}, ${y1}) to (${x2}, ${y2}) is outside page ${page + 1}, which is ${sz.w} x ${sz.h} pt.`);
         if (Math.hypot(x2 - x1, y2 - y1) < 1) throw new Error(`${where}: the ${mk.type} starts and ends at the same point.`);
         geo = { type: mk.type, x1, y1, x2, y2 };
+        if (num('curve')) geo.curve = Number(mk.curve); // (it was in the schema but never reached the drawing)
+        if (mk.both === true && mk.type === 'arrow') geo.both = true;
         target = `${mk.type} from (${r1m(x1)}, ${r1m(y1)}) to (${r1m(x2)}, ${r1m(y2)})`;
         seedAt = [x1 + x2, y1 + y2];
       } else {
@@ -852,7 +938,7 @@ function createTools(config) {
           kind: { type: 'string', enum: ['text', 'math', 'mixed'], description: 'Default text. math: TeX only. mixed: words with math inside $...$ (or \\(...\\)) in one answer that flows and wraps like text, e.g. "The slope is $\\frac{3}{4}$, so $y = 3x + 1$." \\$ is a dollar sign. In text, a $ is just a character.' },
           width_pt: { type: 'number', description: 'Line width in points before it wraps. Default 400.' },
           letter_height_pt: { type: 'number', description: 'Height of a lowercase letter in points. Default 9.5 (or what the server was started with, --letter-pt), which looks like handwriting on a letter-size page. To match the person, compare an x on a page they wrote with an x you wrote and scale this number by the ratio (an x on paper is a little smaller than this number).' },
-          pen_pt: { type: 'number', description: 'The pen width in points, 0.2 to 5. It stays the same whatever the letter height (a real pen does not get thinner when someone writes smaller). Default 1.14, or what the server was started with (--pen-pt). Match the person: measure the width of their strokes on a page they wrote.' },
+          pen_pt: { type: 'number', description: 'The pen width in points, 0.2 to 5. It stays the same whatever the letter height (a real pen does not get thinner when someone writes smaller). Default 0.95, or what the server was started with (--pen-pt). Match the person: measure the width of their strokes on a page they wrote.' },
           hand: { type: 'boolean', description: 'Math rows placed by hand (default true): each row after the first starts a little off (or lines up at its & a little off) and leans a little, as a person writes steps under each other. false: ruler straight, as before.' },
           ink: { type: 'string', description: 'Pen colour as #rrggbb. Default #1749b3 (blue).' },
           seed: { type: 'integer', description: 'A whole number from 0 up (default 1). Another number gives another take of the same text: other examples of each letter and digit are chosen, so use it to re-roll a digit that came out badly. The same number always gives the same writing.' },
@@ -962,7 +1048,7 @@ function createTools(config) {
           neatness: { type: 'number' },
           bounce: { type: 'number' },
           scrawl: { type: 'number' },
-          pen_pt: { type: 'number', description: 'The pen width in points (0.2 to 5), the same for every answer and mark whatever its letter height, also when an answer is shrunk to fit. Default 1.14, or what the server was started with (--pen-pt).' },
+          pen_pt: { type: 'number', description: 'The pen width in points (0.2 to 5), the same for every answer and mark whatever its letter height, also when an answer is shrunk to fit. Default 0.95, or what the server was started with (--pen-pt).' },
           hand: { type: 'boolean', description: 'Math rows placed by hand (default true): see write_text.' },
           notability: { type: 'boolean', description: 'Also save a Notability note (<name>-filled.note) with the PDF as its pages and the answers on top as pen strokes that can be edited in Notability. Default false.' },
           pen_width: { type: 'number', description: 'With notability: the pen width in note units. Default 1.05.' },
@@ -980,6 +1066,7 @@ function createTools(config) {
                 points: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the critical numbers in order, as math ("-1", "0", "\\frac{\\pi}{6}"). Evenly spaced along the line.' },
                 signs: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the sign of the derivative on each piece, one more than points ("+", "-", "+"). Leave a piece empty with "".' },
                 label: { type: 'string', description: "sign_chart: optional name at the left end, as math (f' or f'')." },
+                both: { type: 'boolean', description: 'arrow: a head at each end (a number line), drawn as one stroke.' },
                 curve: { type: 'number', description: 'arrow and line: how far it bows to one side, -1 to 1 (a quarter of its length at 1; the sign picks the side). Without it an arrow longer than about 15 letter heights sweeps in a gentle curve by itself, as a hand draws one across a page, and a shorter one is nearly straight.' },
                 text: { type: 'string', description: 'Aim at this printed text (found on that page; exact first, then ignoring case and extra spaces), instead of a rectangle. For example "B)".' },
                 nth: { type: 'integer', description: 'With text: which match on the page, from 1 (reading order). Default 1; the report says when there were more matches.' },
@@ -993,6 +1080,26 @@ function createTools(config) {
                 y2: { type: 'number' },
                 letter_height_pt: { type: 'number', description: 'The pen is the one answers use at this letter height (default 9.5), and the loop padding, arrow head and default tick size follow it. Give the same value as the writing on the page.' },
                 seed: { type: 'integer', description: 'A whole number from 0 up. Without one, the mark gets its own seed from where it sits, so two circles are never identical.' },
+              },
+            },
+          },
+          questions: {
+            type: 'array',
+            description: "The easiest way to answer printed questions: say WHAT to write and the tool decides WHERE, the way the person places it on their own homework (measured on their pages). For each question: its printed number, the letter chosen (circled, as they always do), and the working. Short working (one or two rows) usually goes beside the question in the white space right of the print; longer working goes in the blank space under the choices, starting under one of the first choices (not at the margin); when the circled letter ends up off to the right of the working, a long line sweeps from the end of the working towards it, as they draw one. Use answers and marks only for what this does not cover (an FRQ part, a note somewhere else, marking up a graph).",
+            items: {
+              type: 'object',
+              required: ['page', 'number'],
+              properties: {
+                page: { type: 'integer', description: 'Page number, from 1.' },
+                number: { type: 'integer', description: 'The question number as printed at the left ("4." is 4).' },
+                choice: { type: 'string', description: 'The letter chosen: "B". Circled round its printed label "(B)".' },
+                work: { type: 'string', description: 'The working, as the person would write it: math by default (rows split with \\\\), the steps they would really jot, not a full solution. kind changes it.' },
+                kind: { type: 'string', enum: ['math', 'mixed', 'text'], description: 'What work is (default math).' },
+                sign_chart: { type: 'object', description: 'A sign chart before the working, as for a "moving left" or increasing/decreasing question: {points: ["1","3"], signs: ["+","-","+"], label?}.', properties: { points: { type: 'array', items: { type: 'string' } }, signs: { type: 'array', items: { type: 'string' } }, label: { type: 'string' }, width: { type: 'number' } } },
+                place: { type: 'string', enum: ['auto', 'beside', 'below'], description: 'auto (default) picks as the person does; beside or below forces it.' },
+                line: { type: 'boolean', description: 'false: no line from the working to the circled letter, even where they would draw one.' },
+                letter_height_pt: { type: 'number' },
+                seed: { type: 'integer' },
               },
             },
           },
@@ -1020,7 +1127,7 @@ function createTools(config) {
                 redo: REDO_SCHEMA,
                 angle_deg: { type: 'number', description: 'Write this answer at a slant, in degrees (-45 to 45, positive rises to the right): a note squeezed diagonally into a margin or beside a graph. The box holds the turned writing. Default 0.' },
                 scrawl: { type: 'number', description: 'This answer\'s own scrawl (0 to 1), instead of the call\'s: a quick side note can be scrawlier than the main working.' },
-                same_size: { type: 'boolean', description: 'true: write this answer at exactly letter_height_pt. By default each answer is written a little bigger or smaller (about 6%, at most 10%, from its seed), as a hand does from one answer to the next; the report gives the size used.' },
+                same_size: { type: 'boolean', description: 'true: write this answer at exactly letter_height_pt. By default each answer is written a little bigger or smaller (about 9%, at most 15%, from its seed), as a hand does from one answer to the next; the report gives the size used.' },
                 stagger: { type: 'boolean', description: 'true: start this answer a little in from the left (differently on every answer, the right edge stays), so answers do not all start on one vertical line.' },
                 shrink_to_fit: { type: 'boolean', description: 'Last resort when wrapping and growing are not enough: make the letters smaller, down to min_size_ratio. Default true. false: never shrink (it wraps and grows, and reports DOES NOT FIT if that is not enough).' },
                 min_size_ratio: { type: 'number', description: 'The smallest the letters may be made, as a fraction of letter_height_pt (or the default 9.5 pt). Default 0.8, 0.3 at the lowest. Anything smaller than the size asked for is reported.' },
@@ -1038,33 +1145,35 @@ function createTools(config) {
         if (a.answers === undefined || a.answers === null) a.answers = [];
         if (!Array.isArray(a.answers)) throw new Error('answers must be a list of answers.');
         if (a.marks !== undefined && a.marks !== null && !Array.isArray(a.marks)) throw new Error('marks must be a list of marks.');
-        if (!a.answers.length && !(a.marks && a.marks.length)) throw new Error('Give at least one answer (answers) or one mark (marks).');
+        if (a.questions !== undefined && a.questions !== null && !Array.isArray(a.questions)) throw new Error('questions must be a list of questions.');
+        if (!a.answers.length && !(a.marks && a.marks.length) && !(a.questions && a.questions.length)) throw new Error('Give at least one answer (answers), one mark (marks) or one question (questions).');
         const PDFLib = pdfLib();
         const probe = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
         const sizes = probe.getPages().map((p) => {
           const v = p.getCropBox ? p.getCropBox() : p.getMediaBox();
           return { w: v.width, h: v.height };
         });
-        const charts = expandSignCharts(a, sizes);
-        // memory: the answers are one page, so a recorded word or example used in one answer is avoided in the next (synth.remember),
-        // and earlier calls on the same document count too (readMemory)
-        const carried = readMemory(path.resolve(a.pdf), loaded);
-        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: carried.memory });
-        const items = [];
-        const report = [...charts];
-        const problems = [];
-        const texProblems = [];
-        const previewJobs = [];
-        const inks = []; // each answer's ink in page points, for the warnings
-        // where the printed text is, so a box that grows stops above it (unless the answer says how far it may grow)
+        // where the printed text is: for questions, after_text, the ruled lines, how far a box may grow and the warnings
         let printed = null;
-        if (a.answers.length) { // also for after_text, the ruled lines and the warnings, which all need to know where the printed text and lines are
+        if (a.answers.length || (a.questions && a.questions.length)) {
           try {
             printed = await inspectPdf(bytes, { minRule: 36 });
           } catch {
             printed = null; // cannot read it: growth is limited by the bottom margin of the page only
           }
         }
+        const asked = expandQuestions(a, printed, sizes); // into answers and marks, placed as the person places them
+        const charts = expandSignCharts(a, sizes);
+        // memory: the answers are one page, so a recorded word or example used in one answer is avoided in the next (synth.remember),
+        // and earlier calls on the same document count too (readMemory)
+        const carried = readMemory(path.resolve(a.pdf), loaded);
+        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: carried.memory });
+        const items = [];
+        const report = [...asked.lines, ...charts];
+        const problems = [];
+        const texProblems = [];
+        const previewJobs = [];
+        const inks = []; // each answer's ink in page points, for the warnings
         a.answers.forEach((ans, i) => {
           const where = `answer ${i + 1}`;
           const page = Math.round(Number(ans.page)) - 1;
@@ -1131,12 +1240,13 @@ function createTools(config) {
             return;
           }
           items.push({ box, placed });
-          inks.push({ label, page, boxes: Placing.inkBoxes(box, placed) });
+          inks.push({ label, page, boxes: Placing.inkBoxes(box, placed), answer: i });
           report.push(fitReport(label, box, placed, pl.notes.concat(ruledNotes(pl, placed), drawnNotes(chk, placed), digitNotes(style, ans.text), redoLines(placed)), seedOf(ans.seed).given ? seedOf(ans.seed).seed : `own seed ${box.seed}`));
           const wantPreview = a.preview === true || a.preview === 'all' || (a.preview === 'digits' && /[0-9]/.test(ans.text));
           if (wantPreview) previewJobs.push({ label, placed });
         });
         if (problems.length || texProblems.length) throw new Error([texProblems.length ? texMessage(texProblems) : '', problems.length ? missingMessage(problems) : ''].filter(Boolean).join('\n\n')); // before a single stroke is drawn
+        report.push(...connectQuestions(a, asked, inks)); // the line from a question's working to its circled letter, now the working's ink is known
         // pen marks: every one is checked (page, rectangle, text found) before anything is drawn
         report.push(...(await marksFor(a, bytes, sizes, items, printed)));
         report.push(...Placing.warnings(inks, printed, sizes)); // quiet unless the writing covers printed text, another answer, or leaves the page
@@ -2017,6 +2127,42 @@ module.exports = { createTools };
     });
   }
 
+  /**
+   * The white space either side of the point in the writer's own decimal numbers ("2.36"), in x-heights: {median, sd} or null
+   * with fewer than 5 such words. Read off the raw strokes: the point is the word's smallest stroke, the gap on each side is
+   * from the nearest ink of the digits beside it, measured in the word's tallest stroke (a digit's height) and turned into
+   * x-heights by the writer's usual single-digit height.
+   */
+  function rawDotGap(words, byChar) {
+    const heights = [];
+    for (const d of '0123456789') for (const u of byChar.get(d) || []) if (u.iso && u.strokes.length) heights.push(u.box.maxY - u.box.minY);
+    if (heights.length < 5) return null;
+    const digitH = A.median(heights);
+    const gaps = [];
+    for (const w of words) {
+      if (!/^[0-9]+\.[0-9]+$/.test(w.text) || w.strokes.length < 3) continue;
+      const bb = w.strokes.map((st) => {
+        const xs = st.map((p) => p[0]);
+        const ys = st.map((p) => p[1]);
+        return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+      });
+      const H = Math.max(...bb.map((b) => b.y1 - b.y0));
+      const size = (b) => Math.max(b.x1 - b.x0, b.y1 - b.y0);
+      let di = 0;
+      for (let i = 1; i < bb.length; i++) if (size(bb[i]) < size(bb[di])) di = i;
+      const dot = bb[di];
+      if (!(H > 0) || size(dot) > 0.3 * H) continue; // no stroke small enough to be the point
+      const cx = (dot.x0 + dot.x1) / 2;
+      const left = bb.filter((b, i) => i !== di && (b.x0 + b.x1) / 2 < cx);
+      const right = bb.filter((b, i) => i !== di && (b.x0 + b.x1) / 2 > cx);
+      if (!left.length || !right.length) continue;
+      gaps.push(((dot.x0 - Math.max(...left.map((b) => b.x1))) / H) * digitH);
+      gaps.push(((Math.min(...right.map((b) => b.x0)) - dot.x1) / H) * digitH);
+    }
+    if (gaps.length < 10) return null;
+    return { median: Math.max(0, Math.min(0.6, A.median(gaps))), sd: Math.min(0.25, robustSd(gaps)) };
+  }
+
   function buildStyle(rawWords) {
     const words = rawWords.filter((w) => w && w.strokes && w.strokes.length && w.text);
     const stats = computeStats(words);
@@ -2122,8 +2268,11 @@ module.exports = { createTools };
       return c.length >= 8 ? { median: Math.min(cap, A.median(c)), sd: Math.min(0.25, robustSd(c)) } : null;
     };
     const digitClearance = pairClearance((a, b) => isDigit(a) && isDigit(b), 1);
-    // never past 0.6: a point further from its digits than that reads as two numbers
-    const dotClearance = pairClearance((a, b) => (a === '.' && isDigit(b)) || (b === '.' && isDigit(a)), 0.6);
+    // never past 0.6: a point further from its digits than that reads as two numbers. Measured on the raw strokes of the
+    // writer's decimal numbers when there are enough (rawDotGap): the aligner's cut-out points are too small to cut reliably,
+    // and their boxes gave the cap (0.6 a side) for a writer whose own gaps are about 0.25, so every generated decimal was
+    // a quarter wider than theirs (held-out test, Dec 8).
+    const dotClearance = rawDotGap(words, byChar) || pairClearance((a, b) => (a === '.' && isDigit(b)) || (b === '.' && isDigit(a)), 0.6);
 
     const mathGaps = measureMathGaps(aligned);
     const liftGap = gaps.length ? Math.min(0.5, Math.max(-0.05, A.median(gaps))) : 0.1;
@@ -2258,7 +2407,7 @@ module.exports = { createTools };
     return o.words;
   }
 
-  const api = { ACCENTS, sizeNormalize, digitNormalize, lowerHighMarks, tidyPunctuation, buildStyle, computeRhythm, missingChars, coverage, normalizeChar, fallbackFor, toJSON, fromJSON, computeStats, lookDistance, hasBowl, trimRunIn };
+  const api = { ACCENTS, sizeNormalize, digitNormalize, lowerHighMarks, tidyPunctuation, rawDotGap, buildStyle, computeRhythm, missingChars, coverage, normalizeChar, fallbackFor, toJSON, fromJSON, computeStats, lookDistance, hasBowl, trimRunIn };
   root.HW = root.HW || {};
   root.HW.style = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -3343,6 +3492,16 @@ module.exports = { createTools };
       const c = pts[Math.floor(pts.length / 2)];
       return dotPath(c.x, c.y, 0.5 * penPx * (constant ? CONSTANT_W : (c.w || 1) * 1.05));
     }
+    // The Pencil records tiny back-and-forth jitter where it slows down. An outline offset from such a zigzag folds over
+    // itself: white notches inside the stroke and a ragged double edge (the "bold" 2 and t in a blind test). Points closer
+    // than a fifth of the pen to the last one kept are dropped; nothing that small can be seen under the pen anyway.
+    const minGap = 0.1 * penPx * (constant ? CONSTANT_W : w0);
+    const kept = [pts[0]];
+    for (let i = 1; i < pts.length - 1; i++) if (G.dist(pts[i], kept[kept.length - 1]) >= minGap) kept.push(pts[i]);
+    const lastPt = pts[pts.length - 1];
+    if (kept.length > 1 && G.dist(lastPt, kept[kept.length - 1]) < minGap) kept.pop();
+    kept.push(lastPt);
+    pts = kept;
     const spacing = len0 / (pts.length - 1);
     if (spacing > 1.4) pts = G.catmull(pts, Math.ceil(spacing / 1.2));
     const n = pts.length;
@@ -3366,8 +3525,9 @@ module.exports = { createTools };
       const b = teMin + (1 - teMin) * smoothstep((total - s[i]) / teLen);
       hw[i] = 0.5 * penPx * w * Math.min(a, b);
     }
-    // never let the pen be wider than the local radius of curvature
-    for (let i = 1; i < n - 1; i++) {
+    // never let the pen be wider than the local radius of curvature (not for the constant pen: a real pen keeps its width
+    // round a tight turn, and the narrowing showed as notches; the round joins below fill the turn instead)
+    for (let i = 1; i < n - 1 && !constant; i++) {
       const ax = pts[i].x - pts[i - 1].x;
       const ay = pts[i].y - pts[i - 1].y;
       const bx = pts[i + 1].x - pts[i].x;
@@ -3382,11 +3542,17 @@ module.exports = { createTools };
       }
     }
 
+    // Each point's normal comes from the stroke's direction over about the pen's half width either side, not from its
+    // immediate neighbours, so a wiggle smaller than the pen cannot flip it.
     const nx = new Array(n);
     const ny = new Array(n);
     for (let i = 0; i < n; i++) {
-      const a = pts[Math.max(0, i - 1)];
-      const b = pts[Math.min(n - 1, i + 1)];
+      let j = i;
+      while (j > 0 && s[i] - s[j] < hw[i]) j--;
+      let k = i;
+      while (k < n - 1 && s[k] - s[i] < hw[i]) k++;
+      const a = pts[j];
+      const b = pts[k];
       let dx = b.x - a.x;
       let dy = b.y - a.y;
       const l = Math.hypot(dx, dy) || 1;
@@ -5711,6 +5877,9 @@ module.exports = { createTools };
     const messiness = opts.messiness;
     // wordReuse: a word the writer recorded (dy, dx, x, 12) is written back from their own strokes, as in plain text
     const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map(), ids: [], runs: [], runNo: 0, scrawl: Math.max(0, Math.min(1, Number(opts.scrawl) || 0)), scrawlBig: opts.scrawlBig }; // ids: the examples written, in order (a redo compares them)
+    // In math every symbol is written on its own, so the writer's single letters are the right examples, more than in words:
+    // neatness a quarter higher (0.75 at the default). Without it a t in "3t" came from a word and read as an r (a blind test).
+    ctx.neat = 4 * Math.min(1, (opts.neatness === undefined ? 0.5 : Number(opts.neatness) || 0) + 0.25);
     Y.remember(ctx, opts.memory); // what earlier answers on the page used (synth.remember)
     const sample = Y.synthWord(style, 'x', G.mulberry32(1), { variation: 0, messiness: 0, usage: new Map(), missing: new Set(), rhythm: true });
     const ws = sample ? sample.strokes.flatMap((s) => s.pts.map((p) => p.w)).sort((a, b) => a - b) : [1.2];
@@ -6253,8 +6422,8 @@ module.exports = { createTools };
         widest = Math.max(widest, prevEnd + Math.max(0, ln.up) * Math.abs(tanS));
         return;
       }
-      const loose = hrng && i > 0 ? hrng() * 1.0 * xh : 0; // more or less room under a row, as a hand leaves (0 to 1 x-height)
-      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (rowDown + up + 0.6) * xh) + loose; // rows with small fractions sit close on their page
+      const loose = hrng && i > 0 ? hrng() * 0.6 * xh : 0; // more or less room under a row, as a hand leaves (0 to 0.6 x-height: their rows are 1.85 digit heights apart)
+      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (rowDown + up + (hrng ? 0.3 : 0.6)) * xh) + loose; // rows with small fractions sit close on their page; by hand an exponent nearly meets the row above
       baselines.push(base);
       const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
       const lined = aligned.length > 1 && ln.alignX !== undefined;
@@ -7556,16 +7725,30 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
   function circle(m, rng, xh) {
     const cx = m.x + m.w / 2;
     const cy = m.y + m.h / 2;
-    // an ellipse through the rectangle's corners has radii 1.414 x half the sides; the extra covers the spiral and the wobble
-    const rx = (m.w / 2) * 1.5 + 0.45 * xh;
-    let ry = (m.h / 2) * 1.5 + 0.38 * xh;
-    // A hand circles a word with a loop, not a flat oval: measured on a writer's notes, 0.8 to 1.6 wide for each 1 tall. Round a
-    // wide target the loop is made taller (it reaches a little above and below the word) rather than squashed flat.
-    // Only so far, though: round a whole phrase the loop would be the size of the page, so it grows at most 2 letter heights.
-    const aspect = 1.25 + 0.35 * rng();
-    if (rx / ry > aspect) ry = Math.min(rx / aspect, ry + 2 * xh);
-    // a round loop tilts up to 15 degrees; a long oval round a phrase stays nearly level (tilted, its ends would swing over the lines)
-    const tilt = jit(rng, 0.26 * Math.min(1, (1.6 * ry) / rx));
+    let rx;
+    let ry;
+    let tilt;
+    if (m.w < 2.2 * m.h) {
+      // Round a short target ("(B)", a number) the owner draws a quick loop TALLER than it is wide, reaching well above and
+      // below the letters and narrower than the target: it holds the letter and cuts through the brackets (measured: 16 x 27
+      // pt round an 18 x 11 pt "(B)"; round their "(C)" a tighter one, about 17 x 20). Tall enough first, then wide enough that
+      // the middle two thirds of the target stay inside, with room for the wobble.
+      const fy = 1.7 + 0.9 * rng();
+      const fx = 1.1 / Math.sqrt(1 - 1 / (fy * fy));
+      rx = 0.32 * m.w * fx + 0.3 * xh;
+      ry = (m.h / 2) * fy + 0.25 * xh;
+      tilt = jit(rng, 0.2);
+    } else {
+      // an ellipse through the rectangle's corners has radii 1.414 x half the sides; the extra covers the spiral and the wobble
+      rx = (m.w / 2) * 1.5 + 0.45 * xh;
+      ry = (m.h / 2) * 1.5 + 0.38 * xh;
+      // Round a wide target the loop is made taller (it reaches a little above and below the word) rather than squashed flat.
+      // Only so far, though: round a whole phrase the loop would be the size of the page, so it grows at most 2 letter heights.
+      const aspect = 1.25 + 0.35 * rng();
+      if (rx / ry > aspect) ry = Math.min(rx / aspect, ry + 2 * xh);
+      // a long oval round a phrase stays nearly level (tilted, its ends would swing over the lines)
+      tilt = jit(rng, 0.26 * Math.min(1, (1.6 * ry) / rx));
+    }
     const dir = rng() < 0.8 ? -1 : 1; // most people go round anticlockwise
     const a0 = -Math.PI / 2 + jit(rng, 0.6);
     // often a little past the start, now and then stopping just short of it
@@ -7574,11 +7757,16 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
     const n = Math.ceil((sweep * Math.max(rx, ry)) / 1);
     const nz = G.makeNoise(rng);
     const ph = rng() * 40;
+    const egg = (0.05 + 0.1 * rng()) * (m.w < 2.2 * m.h ? 1 : 0.3); // round a long phrase the bulge would be lines tall
+    const eggAt = rng() * 2 * Math.PI;
+    const hook = (0.08 + 0.17 * rng()) * (m.w < 2.2 * m.h ? 1 : 0.3);
     const ctrl = [];
     for (let i = 0; i <= n; i++) {
       const t = i / n;
       const a = a0 + dir * sweep * t;
-      const f = 1 + k * (t - 0.5) + 0.045 * nz(ph + t * 5); // loopy: the radius wanders as the hand goes round
+      // loopy: the radius wanders as the hand goes round; lopsided (one side bulges, an egg, never a stamped ellipse); and
+      // the pen comes in from outside, so the start curls in with a little tail (only ever outwards, the target stays inside)
+      const f = (1 + k * (t - 0.5) + 0.045 * nz(ph + t * 5)) * (1 + egg * 0.5 * (1 + Math.cos(a - eggAt))) + hook * Math.max(0, 1 - t / 0.07) ** 2;
       const ex = rx * f * Math.cos(a);
       const ey = ry * f * Math.sin(a);
       ctrl.push([cx + ex * Math.cos(tilt) - ey * Math.sin(tilt), cy + ex * Math.sin(tilt) + ey * Math.cos(tilt)]);
@@ -7702,17 +7890,19 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
       ctrl.push([m.x1 + (m.x2 - m.x1) * t + nx * b, m.y1 + (m.y2 - m.y1) * t + ny * b]);
     }
     const out = [shape(ctrl, rng, { amp: 0.1 * xh, wave: 25, pin: true })];
-    if (head) {
-      // the head points back along the end of the shaft, which on a curved arrow is not the way back to its start
-      const back = Math.atan2(ctrl[7][1] - ctrl[8][1], ctrl[7][0] - ctrl[8][0]);
+    // the head points back along the end of the shaft, which on a curved arrow is not the way back to its start
+    const headAt = (px, py, back) => {
       const hl = Math.min(1.3 * xh * (0.9 + 0.2 * rng()), 0.45 * len);
       for (const side of [-1, 1]) {
         const a = back + side * ((24 + 8 * rng()) * Math.PI) / 180;
         const l = hl * (0.92 + 0.16 * rng());
-        const tip = [m.x2 + jit(rng, 0.03) * xh, m.y2 + jit(rng, 0.03) * xh];
-        out.push(shape([tip, [m.x2 + l * Math.cos(a), m.y2 + l * Math.sin(a)]], rng, { amp: 0.03 * xh, wave: 6 }));
+        const tip = [px + jit(rng, 0.03) * xh, py + jit(rng, 0.03) * xh];
+        out.push(shape([tip, [px + l * Math.cos(a), py + l * Math.sin(a)]], rng, { amp: 0.03 * xh, wave: 6 }));
       }
-    }
+    };
+    if (head) headAt(m.x2, m.y2, Math.atan2(ctrl[7][1] - ctrl[8][1], ctrl[7][0] - ctrl[8][0]));
+    // m.both: a head at the start too, for a number line drawn in one stroke (two arrows out from the middle left a kink)
+    if (head && m.both) headAt(m.x1, m.y1, Math.atan2(ctrl[1][1] - ctrl[0][1], ctrl[1][0] - ctrl[0][0]));
     return out;
   }
 
@@ -7800,10 +7990,8 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
     if (signs.length && signs.length !== points.length + 1) throw new Error(`a sign chart with ${points.length} points has ${points.length + 1} signs (one for each piece of the line), or none; got ${signs.length}`);
     const est = (t) => Math.max(1, t.replace(/\\[a-z]+|[{}^_ ]/g, (m) => (m.length > 1 ? 'x' : '')).length) * 0.75 * h; // about how wide it is written
     const xs = points.map((_, k) => x + (w * (k + 1)) / (points.length + 1));
-    const mid = x + w / 2;
     const marks = [
-      { type: 'arrow', x1: mid, y1: y, x2: x, y2: y },
-      { type: 'arrow', x1: mid, y1: y, x2: x + w, y2: y },
+      { type: 'arrow', x1: x, y1: y, x2: x + w, y2: y, both: true }, // one stroke, as a hand draws it, with a head at each end
       ...xs.map((px) => ({ type: 'line', x1: px, y1: y - 0.6 * h, x2: px + 0.05 * h, y2: y + 0.6 * h })),
     ];
     const writing = points.map((t, k) => ({ text: t, x: xs[k] - est(t) / 2, line_y: y + 3.1 * h, width: est(t) + 3 * h }));
@@ -8300,6 +8488,175 @@ function markWarnings(marks, answers) {
 }
 
 module.exports = { ruleRuns, followFrom, ruleAt, ruleLabels, resolve, describe, inkBoxes, warnings, markWarnings, PLACES, LIFT, MIN_PITCH, MAX_PITCH };
+
+},
+"mcp/questions.js": function (module, exports, __req) {
+'use strict';
+/*
+ * Answering a printed question the way the owner does, so the AI only says WHAT to write (fill_pdf `questions`). Pure: it works
+ * on the data pdfinfo.inspect() returns, like placing.js, so the build without PDF support can carry it. Positions are points
+ * from the page's top-left corner, y down.
+ *
+ * Measured on the owner's Derivatives #3 (nine multiple-choice questions, their best reference):
+ *   - the letter they chose is circled every time (a tall loop round the label);
+ *   - short working (one or two rows, a fraction) goes BESIDE the question, in the white space right of the stem or of a short
+ *     choice line, 10 to 25 pt after the print (questions 2 and 9);
+ *   - longer working goes in the blank space UNDER the choices, 8 to 25 pt below them, starting under one of the first three
+ *     choices (questions 3, 4, 5, 6, 7, 8), never in a neat column at the left margin;
+ *   - when the circled letter is then off to the right of the working, a long line sweeps from the end of the working towards it
+ *     and stops short, under the circle (questions 3, 5 and 8, every time); when it is above or to the left, no line (4, 6, 7);
+ *   - a sign chart goes under the choices with the working beside it (question 4).
+ */
+const Anchors = __req("mcp/anchors.js");
+
+const MARGIN = 40; // pt kept clear at the page's edges
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+/** Small deterministic stream from a seed (mulberry32), so the same page always gives the same placing. */
+function rngOf(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Where question `number` is on a page: {x, y (top of its number), bottom (where the next question starts, or the page's bottom
+ * margin), lines (the printed lines of the question, in reading order), choices: [{letter, rect}]}, or null.
+ * The number is a printed item "4." (or "4)") in the left quarter of the page.
+ */
+function findQuestion(pg, number, size) {
+  if (!pg) return null;
+  const isNum = (s, n) => new RegExp('^\\s*' + n + '\\s*[.)]\\s*$').test(s) || new RegExp('^\\s*' + n + '[.)]\\s').test(s);
+  const items = pg.items || [];
+  const start = items.filter((it) => isNum(it.str, number) && it.x < size.w * 0.25).sort((a, b) => a.y - b.y)[0];
+  if (!start) return null;
+  let bottom = size.h - MARGIN;
+  for (const it of items) {
+    const m = /^\s*(\d+)\s*[.)]/.exec(it.str);
+    if (m && Number(m[1]) > number && Math.abs(it.x - start.x) < 15 && it.y > start.y + 2 && it.y < bottom) bottom = it.y;
+  }
+  const lines = (pg.text || []).filter((t) => t.y + t.h > start.y - 1 && t.y < bottom - 1).sort((a, b) => a.y - b.y || a.x - b.x);
+  const choices = [];
+  for (const letter of LETTERS) {
+    const label = `(${letter})`;
+    const n = Anchors.countText([pg], { page: pg.page, text: label });
+    for (let k = 1; k <= n; k++) {
+      const hit = Anchors.findText([pg], { page: pg.page, text: label, nth: k });
+      if (hit && hit.rect && hit.rect.y >= start.y - 2 && hit.rect.y < bottom - 1) {
+        choices.push({ letter, rect: hit.rect });
+        break;
+      }
+    }
+  }
+  return { x: start.x, y: start.y, bottom, lines, choices };
+}
+
+/** The numbers of the questions printed on a page, for the error when one is not found. */
+function questionNumbers(pg, size) {
+  const out = [];
+  for (const it of (pg && pg.items) || []) {
+    const m = /^\s*(\d+)\s*[.)]/.exec(it.str);
+    if (m && it.x < size.w * 0.25) out.push(Number(m[1]));
+  }
+  return [...new Set(out)].sort((a, b) => a - b);
+}
+
+/**
+ * About how big the working will be when written at xh points: rows of math split on \\, each about 0.62 xh a character.
+ * side: the rows written one after the other on one line (as beside a question, with \\>), not stacked.
+ */
+function estimate(text, xh, kind, side) {
+  const rows = String(text)
+    .split(/\\\\>?/)
+    .map((r) => r.replace(/\\(frac|dfrac)\{([^{}]*)\}\{([^{}]*)\}/g, (m, f, a, b) => (a.length > b.length ? a : b)).replace(/\\[a-zA-Z]+|[{}^_&$]/g, (m) => (m.length > 1 ? 'x' : '')).trim())
+    .filter(Boolean);
+  const tall = /\\frac|\\dfrac/.test(text) ? 1.6 : 1;
+  const per = kind === 'text' ? 0.55 : 0.62;
+  const w = Math.max(...rows.map((r) => r.length), 1) * per * xh;
+  const n = rows.length || 1;
+  if (side) return { rows: 1, w: rows.reduce((t, r) => t + r.length * per * xh, 0) + (n - 1) * 3 * xh, h: 2.4 * xh * tall };
+  return { rows: n, w, h: (n - 1) * 2.9 * xh + 2.4 * xh * tall }; // rows 2.9 x-heights apart, the last one's own ink
+}
+
+/** The right end of the printed ink in a band of the page (lines overlapping y0..y1). */
+function rightEnd(lines, y0, y1) {
+  let r = -Infinity;
+  for (const t of lines) if (t.y < y1 && t.y + t.h > y0) r = Math.max(r, t.x + t.w);
+  return r;
+}
+
+/**
+ * Where the working of one question goes. q from findQuestion; est from estimate; opts: {xh, seed, chart (width of a sign chart
+ * to put first, or 0), place ('auto' | 'beside' | 'below'), side (estimate of the rows written on one line)}. Returns {x, y, w, h,
+ * where: 'beside' | 'below', side (beside, written on one line: join the rows with \\>), chartAt?: {x, y}}.
+ */
+function placeWork(q, est, size, opts) {
+  const rng = rngOf(opts.seed);
+  const xh = opts.xh;
+  const right = size.w - MARGIN;
+  const choiceBottom = q.choices.length ? Math.max(...q.choices.map((c) => c.rect.y + c.rect.h)) : Math.max(...q.lines.map((t) => t.y + t.h), q.y + 12);
+  // beside: the first band, from the stem's last line down through the choice lines, where the white space to the right of the
+  // print holds the working (their question 9 sits right of the short first choice line, under the stem's long line)
+  // beside: the topmost spot, from just above the question down to its choices, where the white space right of the print holds
+  // the working written on one line (their question 2: the fraction, then 3/2 beside it; question 9: under the stem's long
+  // line, right of the short first choice). It starts right after the print, never out at the page's edge.
+  const beside = () => {
+    const e = opts.side || est;
+    for (let y0 = q.y - 12; y0 + e.h <= Math.min(q.bottom - 4, choiceBottom + e.h * 0.5); y0 += 2) {
+      // clear of the print with room: writing can rise a third of its height over its box (a fraction's top), and a circle round
+      // a letter on the line under it reaches up about half a letter
+      const x = rightEnd(q.lines, y0 - 0.35 * e.h, y0 + e.h + 6) + 10 + 12 * rng();
+      if (x <= 0.62 * size.w && right - x >= e.w + 6) return { x, y: y0, w: right - x, h: e.h, where: 'beside', side: e !== est };
+    }
+    return null;
+  };
+  const below = () => {
+    const y = choiceBottom + 8 + 16 * rng();
+    const room = q.bottom - 6 - y;
+    if (room < 2.6 * xh) return null;
+    // start under one of the first three choices (their working never hugs the left margin), a little either side of it
+    const cols = q.choices.length ? q.choices.slice(0, 3).map((c) => c.rect.x) : [q.x + 40, q.x + 120];
+    let x = cols[Math.floor(rng() * cols.length)] + (rng() - 0.4) * 30;
+    let chartAt = null;
+    if (opts.chart) {
+      chartAt = { x, y: y + 3.2 * xh };
+      x += opts.chart + 2.5 * xh;
+    }
+    x = Math.max(MARGIN, Math.min(x, right - Math.min(est.w, 200)));
+    return { x, y, w: right - x, h: Math.min(room, Math.max(est.h, 3 * xh)), where: 'below', chartAt, room };
+  };
+  const short = est.rows <= 2 && (opts.side || est).w < 0.4 * size.w && !opts.chart;
+  if (opts.place === 'beside') return beside() || below();
+  if (opts.place === 'below') return below() || beside();
+  if (short && rng() < 0.6) return beside() || below();
+  return below() || beside();
+}
+
+/**
+ * The line from the working to the circled letter, when the letter is off to the right of the working (their questions 3, 5, 8):
+ * from just past the working's right end, sweeping (sagging) towards the circle and stopping short, under it. ink: the working's
+ * ink box {x, y, w, h}; label: the circled label's rect. Returns a line mark's geometry or null.
+ */
+function connector(ink, label, seed) {
+  if (!ink || !label) return null;
+  const lx = label.x + label.w / 2;
+  if (lx < ink.x + ink.w + 25) return null; // the letter is above the working or to its left: they draw no line then
+  if (ink.y < label.y + label.h) return null; // the working is beside the question, next to the letters already
+  const rng = rngOf(seed ^ 0x51ed27);
+  const x1 = ink.x + ink.w + 6 + 30 * rng();
+  const y1 = ink.y + ink.h * (0.45 + 0.4 * rng());
+  const x2 = lx - 6 + 10 * rng();
+  const y2 = label.y + label.h + 14 + 14 * rng();
+  if (Math.hypot(x2 - x1, y2 - y1) < 30) return null;
+  return { x1, y1, x2, y2, curve: 0.18 + 0.25 * rng() };
+}
+
+module.exports = { findQuestion, questionNumbers, estimate, placeWork, connector, rngOf };
 
 },
 "vendor/pdf-lib.min.js": function (module, exports, __req) {
