@@ -1049,8 +1049,16 @@
     // opts.hand: a line written by hand does not start exactly under the one before. Its own stream, so the letters do not change.
     const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
     // and it rises a little to the right, as the owner's rows do on paper (1 to 2 degrees; y is down here, so up is negative)
-    // (about 1.7 degrees give or take 0.9: their rows of working rise 1 to 8; a line of words rises less than a short row of math)
-    const rise = () => (hrng && !o.snapLines ? -(0.03 + 0.015 * G.gaussian(hrng)) : 0); // not on printed ruled lines: it follows them
+    // Measured on the owner's Derivatives #3 (row bottoms fitted in their vector ink): rows climb a median 4.8 degrees, 4 to 10. A long
+    // line of words cannot climb like that (it would reach the line above), so see climbOf. Not on printed ruled lines: it follows them.
+    const rise = () => (hrng && !o.snapLines ? -(0.08 + 0.035 * G.gaussian(hrng)) : 0);
+    // the climb levels off softly after about 1.2 x-heights (a hand drifting up corrects itself): short lines keep the full tilt
+    const climbOf = (dxPx) => {
+      const c = slope * dxPx;
+      if (!hrng) return c;
+      const cap = 1.2 * xh;
+      return cap * Math.tanh(c / cap);
+    };
     slope += rise();
     // opts.scrawl: each line leans its own way (about 3 degrees x scrawl) and tilts a little more, as fast notes do. Its own stream.
     const lrng = ctx.scrawl > 0 ? G.mulberry32(((Number(o.seed) || 1) ^ 0x3c6ef372) >>> 0) : null;
@@ -1143,7 +1151,7 @@
           lift = (liftState + 0.05 * o.bounce * Math.sin(wavePhase + (6.283 * (x - margin)) / (14 * xh))) * xh;
           tilt = G.gaussian(brng) * 0.018 * o.bounce;
         }
-        const base = baselines[line] + slope * (x - margin) + wordOff + lift;
+        const base = baselines[line] + climbOf(x - margin) + wordOff + lift;
         const dx = x - b.minX;
         for (const s of pxStrokes) {
           for (const p of s.pts) {

@@ -280,3 +280,36 @@ test('hand: each row of math is written a little bigger or smaller, the first as
   assert.ok(ratio.every((r) => r > 0.85 && r < 1.17), ratio.map((r) => r.toFixed(2)).join(' '));
   assert.ok(Math.max(...ratio) - Math.min(...ratio) > 0.05, 'and they differ: ' + ratio.map((r) => r.toFixed(2)).join(' '));
 });
+
+test('hand: rows climb to the right about as the owner\'s do (median 4.8 degrees on their Derivatives #3), and a long line levels off', () => {
+  // rows of digits (all one height, so the content does not tilt the fit): the slope of a line fitted through all of a row's ink, by
+  // hand less by ruler (the letters' own slant shears the ink and tilts the fit the same way in both)
+  const rowClimbs = (hand) => {
+    const climbs = [];
+    for (let seed = 1; seed <= 24; seed++) {
+      const l = M.layout(tight, '5 + 2 = 7', Object.assign({}, O, { seed, width: 900, hand })); // one row: all its ink is that row's
+      {
+        const pts = l.strokes.flatMap((st) => st.pts);
+        const mx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+        const my = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+        const k = pts.reduce((a, p) => a + (p.x - mx) * (p.y - my), 0) / pts.reduce((a, p) => a + (p.x - mx) ** 2, 0);
+        climbs.push((-Math.atan(k) * 180) / Math.PI); // y is down: a row going up to the right has a negative slope
+      }
+    }
+    return climbs.sort((a, b) => a - b)[climbs.length >> 1];
+  };
+  const med = rowClimbs(true) - rowClimbs(false);
+  assert.ok(med > 3 && med < 7, 'median climb ' + med.toFixed(1) + ' degrees more than by ruler');
+  // a long line of words: climbs at first, then levels off (never more than about 1.2 x-heights over the whole width)
+  const t = 'the quick brown fox jumps over the lazy dog and keeps on running far away';
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const l = Y.layout(plainStyle, t, { xh: 34, width: 3000, seed, hand: true, bounce: 0 });
+    const w = l.words.filter(Boolean);
+    const foot = (k) => Math.max(...l.strokes.flatMap((st) => st.pts).filter((p) => p.x >= w[k].spans[0][0] && p.x <= w[k].spans[w[k].spans.length - 1][1]).map((p) => p.y));
+    assert.ok(foot(0) - foot(w.length - 1) < 1.6 * 34, `seed ${seed}: the line climbs ${((foot(0) - foot(w.length - 1)) / 34).toFixed(2)} x-heights in all`);
+  }
+  // without hand, nothing of this
+  const flat = Y.layout(plainStyle, t, { xh: 34, width: 3000, seed: 1, bounce: 0 });
+  const ys = flat.words.filter(Boolean).map((wd) => wd.top);
+  assert.ok(Math.max(...ys) - Math.min(...ys) < 0.6 * 34, 'a line not written by hand stays level');
+});

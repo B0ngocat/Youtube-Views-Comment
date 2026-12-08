@@ -994,7 +994,8 @@
         // rising to the right as the owner's rows do: 1 to 2 degrees on one of their pages, 3 to 8 on their Derivatives #3 (measured
         // on 200 dpi crops), so about 2.3 give or take 1.1; and bowing a little (a line by hand is not straight: up to about a fifth of
         // an x-height in the middle)
-        tilt = 0.04 + 0.02 * G.gaussian(hrng);
+        // (about 4.3 degrees give or take 2, as their rows climb a median 4.8; a long row is capped at 1.6 x-heights of climb)
+        tilt = Math.max(-0.02, Math.min(1.6 / Math.max(1, ln.w), 0.075 + 0.035 * G.gaussian(hrng)));
         bow = 0.09 * G.gaussian(hrng);
       }
       for (const s of ln.strokes) {
