@@ -808,6 +808,42 @@
     });
   }
 
+  /**
+   * The white space either side of the point in the writer's own decimal numbers ("2.36"), in x-heights: {median, sd} or null
+   * with fewer than 5 such words. Read off the raw strokes: the point is the word's smallest stroke, the gap on each side is
+   * from the nearest ink of the digits beside it, measured in the word's tallest stroke (a digit's height) and turned into
+   * x-heights by the writer's usual single-digit height.
+   */
+  function rawDotGap(words, byChar) {
+    const heights = [];
+    for (const d of '0123456789') for (const u of byChar.get(d) || []) if (u.iso && u.strokes.length) heights.push(u.box.maxY - u.box.minY);
+    if (heights.length < 5) return null;
+    const digitH = A.median(heights);
+    const gaps = [];
+    for (const w of words) {
+      if (!/^[0-9]+\.[0-9]+$/.test(w.text) || w.strokes.length < 3) continue;
+      const bb = w.strokes.map((st) => {
+        const xs = st.map((p) => p[0]);
+        const ys = st.map((p) => p[1]);
+        return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+      });
+      const H = Math.max(...bb.map((b) => b.y1 - b.y0));
+      const size = (b) => Math.max(b.x1 - b.x0, b.y1 - b.y0);
+      let di = 0;
+      for (let i = 1; i < bb.length; i++) if (size(bb[i]) < size(bb[di])) di = i;
+      const dot = bb[di];
+      if (!(H > 0) || size(dot) > 0.3 * H) continue; // no stroke small enough to be the point
+      const cx = (dot.x0 + dot.x1) / 2;
+      const left = bb.filter((b, i) => i !== di && (b.x0 + b.x1) / 2 < cx);
+      const right = bb.filter((b, i) => i !== di && (b.x0 + b.x1) / 2 > cx);
+      if (!left.length || !right.length) continue;
+      gaps.push(((dot.x0 - Math.max(...left.map((b) => b.x1))) / H) * digitH);
+      gaps.push(((Math.min(...right.map((b) => b.x0)) - dot.x1) / H) * digitH);
+    }
+    if (gaps.length < 10) return null;
+    return { median: Math.max(0, Math.min(0.6, A.median(gaps))), sd: Math.min(0.25, robustSd(gaps)) };
+  }
+
   function buildStyle(rawWords) {
     const words = rawWords.filter((w) => w && w.strokes && w.strokes.length && w.text);
     const stats = computeStats(words);
@@ -913,8 +949,11 @@
       return c.length >= 8 ? { median: Math.min(cap, A.median(c)), sd: Math.min(0.25, robustSd(c)) } : null;
     };
     const digitClearance = pairClearance((a, b) => isDigit(a) && isDigit(b), 1);
-    // never past 0.6: a point further from its digits than that reads as two numbers
-    const dotClearance = pairClearance((a, b) => (a === '.' && isDigit(b)) || (b === '.' && isDigit(a)), 0.6);
+    // never past 0.6: a point further from its digits than that reads as two numbers. Measured on the raw strokes of the
+    // writer's decimal numbers when there are enough (rawDotGap): the aligner's cut-out points are too small to cut reliably,
+    // and their boxes gave the cap (0.6 a side) for a writer whose own gaps are about 0.25, so every generated decimal was
+    // a quarter wider than theirs (held-out test, Dec 8).
+    const dotClearance = rawDotGap(words, byChar) || pairClearance((a, b) => (a === '.' && isDigit(b)) || (b === '.' && isDigit(a)), 0.6);
 
     const mathGaps = measureMathGaps(aligned);
     const liftGap = gaps.length ? Math.min(0.5, Math.max(-0.05, A.median(gaps))) : 0.1;
@@ -1049,7 +1088,7 @@
     return o.words;
   }
 
-  const api = { ACCENTS, sizeNormalize, digitNormalize, lowerHighMarks, tidyPunctuation, buildStyle, computeRhythm, missingChars, coverage, normalizeChar, fallbackFor, toJSON, fromJSON, computeStats, lookDistance, hasBowl, trimRunIn };
+  const api = { ACCENTS, sizeNormalize, digitNormalize, lowerHighMarks, tidyPunctuation, rawDotGap, buildStyle, computeRhythm, missingChars, coverage, normalizeChar, fallbackFor, toJSON, fromJSON, computeStats, lookDistance, hasBowl, trimRunIn };
   root.HW = root.HW || {};
   root.HW.style = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
