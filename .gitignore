@@ -10,3 +10,4 @@ my-handwriting*.json
 # the chat's rooms, when talking/server.js keeps them in files
 talking-data/
 *.hw-memory.json
+__pycache__/
