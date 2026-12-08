@@ -194,7 +194,7 @@ test('the server can be told the person’s own letter height and pen; every cal
   assert.match(textOf(await call(own, 'write_text', { text: 'the box', format: 'svg' })), /Written at letter height 6\.5 pt/);
   assert.match(textOf(await call(own, 'write_text', { text: 'the box', format: 'svg', letter_height_pt: 8 })), /Written at letter height 8 pt/);
   const plain = createServer({ samples, out: path.join(tmp, 'out2') });
-  assert.match(textOf(await call(plain, 'handwriting_status', {})), /Defaults: letter height 9\.5 pt, pen 1\.14 pt \(the built-in ones/);
+  assert.match(textOf(await call(plain, 'handwriting_status', {})), /Defaults: letter height 9\.5 pt, pen 0\.95 pt \(the built-in ones/);
   // a thicker pen is more ink in the same place
   const svgOf = async (args) => textOf(await call(plain, 'write_text', Object.assign({ text: 'the box', format: 'svg', letter_height_pt: 6 }, args)));
   assert.notEqual(await svgOf({ pen_pt: 1.4 }), await svgOf({ pen_pt: 0.7 }));

@@ -53,3 +53,16 @@ test('fitLayout grows and shifts a layout so no ink is outside it, and says how 
   assert.deepEqual(R.fitLayout(fine, 3), { dx: 0, dy: 0 });
   assert.equal(fine.height, 60);
 });
+
+test('a stroke with tiny back-and-forth jitter (a slowing Pencil) gets a clean outline, not one folded into notches', () => {
+  // along x, with every third point stepping back a little: the outline must go out along one side and back along the
+  // other, so y changes side only at the two round ends (before, every step back flipped the normal there and the
+  // outline crossed the stroke, which filled as white notches and a ragged double edge)
+  const pts = [];
+  for (let i = 0; i < 60; i++) pts.push({ x: i * 1.5 - (i % 3 === 2 ? 2.2 : 0), y: 50, w: 1 });
+  const d = R.strokeToPath({ taperStart: 0, taperEnd: 0, pts }, 4, 40, true).split('Z')[0];
+  const ys = [...d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map((m) => Number(m[2]) - 50).filter((y) => Math.abs(y) > 0.5);
+  let changes = 0;
+  for (let i = 1; i < ys.length; i++) if (Math.sign(ys[i]) !== Math.sign(ys[i - 1])) changes++;
+  assert.equal(changes, 2, 'out along one side, back along the other');
+});

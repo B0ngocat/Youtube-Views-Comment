@@ -341,12 +341,12 @@ test('a page that is a picture and much bigger than paper: inspect_pdf and fill_
   assert.doesNotMatch(textOf(sized), /times a letter page/, 'no size note once a size is given');
 });
 
-test('each answer is written a little bigger or smaller than asked (from its seed, at most 10%); same_size keeps it exact', async () => {
+test('each answer is written a little bigger or smaller than asked (from its seed, at most 15%); same_size keeps it exact', async () => {
   const answers = [100, 160, 220, 280, 340, 400].map((y) => ({ page: 1, x: 72, y, width: 400, height: 40, text: 'the fox' }));
   const sizes = (r) => Array.from(textOf(r).matchAll(/written at ([\d.]+) pt/g)).map((m) => Number(m[1]));
   const varied = sizes((await fill(answers)).r);
   assert.equal(varied.length, 6);
-  assert.ok(varied.every((v) => v >= 9.5 * 0.9 - 0.01 && v <= 9.5 * 1.1 + 0.01), varied.join(' '));
+  assert.ok(varied.every((v) => v >= 9.5 * 0.85 - 0.01 && v <= 9.5 * 1.15 + 0.01), varied.join(' '));
   assert.ok(new Set(varied).size >= 3, 'not all the same: ' + varied.join(' '));
   assert.deepEqual(sizes((await fill(answers)).r), varied, 'the same page twice is the same');
   assert.ok(sizes((await fill(answers.map((a) => Object.assign({ same_size: true }, a)))).r).every((v) => v === 9.5));

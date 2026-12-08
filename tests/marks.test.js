@@ -28,14 +28,18 @@ const R0 = { x: 200, y: 300, w: 14, h: 11 };
 
 // ---- geometry ------------------------------------------------------------------------------------------
 
-test('a circle encloses its target, is a little bigger, and does not close exactly', () => {
+test('a circle round a short target is a tall loop that holds its middle, cuts its edges, and does not close exactly', () => {
+  // as the owner circles "(B)": a loop taller than wide round the letter, through the brackets
   for (let seed = 0; seed < 25; seed++) {
     const d = M.draw({ type: 'circle', ...R0 }, { seed });
     assert.equal(d.strokes.length, 1);
     const poly = d.strokes[0].pts;
-    for (const [x, y] of [[R0.x, R0.y], [R0.x + R0.w, R0.y], [R0.x, R0.y + R0.h], [R0.x + R0.w, R0.y + R0.h]]) assert.ok(inside(poly, x, y), `corner inside, seed ${seed}`);
+    const l = R0.x + 0.12 * R0.w;
+    const r = R0.x + 0.88 * R0.w;
+    for (const [x, y] of [[l, R0.y], [r, R0.y], [l, R0.y + R0.h], [r, R0.y + R0.h]]) assert.ok(inside(poly, x, y), `the middle of the target is inside, seed ${seed}`);
     const b = M.bounds(d.strokes);
     assert.ok(b.maxX - b.minX < R0.w + 40 && b.maxY - b.minY < R0.h + 40, 'not wildly bigger than the target');
+    assert.ok(b.maxY - b.minY > b.maxX - b.minX, `taller than wide, seed ${seed}`);
     const gap = Math.hypot(poly[0].x - poly[poly.length - 1].x, poly[0].y - poly[poly.length - 1].y);
     assert.ok(gap > 0.05, 'the end is not exactly on the start');
   }
@@ -275,7 +279,7 @@ test('fill_pdf with marks and answers draws both and reports both', async () => 
   assert.match(t, /answer 1 \(page 1\): written at 9\.5 pt/);
   assert.match(t, /mark 1 \(page 1\): strike through "Agree"/);
   const both = fs.statSync(t.match(/Saved (\S+)/)[1]).size;
-  const only = fs.statSync(textOf(await call('fill_pdf', { pdf, answers: [{ page: 1, x: 30, y: 60, width: 300, height: 20, text: 'the quick fox' }] })).match(/Saved (\S+)/)[1]).size;
+  const only = fs.statSync(textOf(await call('fill_pdf', { pdf, answers: [{ page: 1, x: 30, y: 60, width: 300, height: 20, text: 'the quick fox', same_size: true, scrawl: 0 }] })).match(/Saved (\S+)/)[1]).size;
   assert.ok(both > only, 'more ink with the mark');
 });
 
@@ -351,11 +355,18 @@ test('the one-file build has marks and anchors in it, and fill_pdf marks work fr
   assert.ok(small.includes('hand-drawn') || small.includes('findText'), 'and the pure parts are in it');
 });
 
-test('signChart: arrows out to both ends, a tick per point, numbers under the ticks and signs over the pieces', () => {
+test('signChart: one arrow with a head at each end, a tick per point, numbers under the ticks and signs over the pieces', () => {
   const c = M.signChart({ x: 100, y: 200, width: 150, points: ['-1', '1'], signs: ['+', '-', '+'], label: "f'" }, 8);
-  assert.deepEqual(c.marks.map((m) => m.type), ['arrow', 'arrow', 'line', 'line']);
-  assert.deepEqual([c.marks[0].x2, c.marks[1].x2], [100, 250], 'arrow heads at both ends');
-  const ticks = c.marks.slice(2).map((m) => m.x1);
+  assert.deepEqual(c.marks.map((m) => m.type), ['arrow', 'line', 'line']);
+  assert.deepEqual([c.marks[0].x1, c.marks[0].x2, c.marks[0].both], [100, 250, true], 'one stroke end to end, heads at both ends');
+  // drawn, it is one shaft and two heads of two strokes each, and the shaft has no kink in the middle (two arrows out
+  // from the middle met there at a slight angle: the owner spotted it)
+  const axis = M.draw(c.marks[0], { seed: 4, xh: 8 }).strokes;
+  assert.equal(axis.length, 5);
+  const ends = axis.slice(1).map((h) => h.pts[0].x);
+  assert.equal(ends.filter((x) => Math.abs(x - 100) < 1).length, 2, 'two head strokes at the left end');
+  assert.equal(ends.filter((x) => Math.abs(x - 250) < 1).length, 2, 'two at the right end');
+  const ticks = c.marks.slice(1).map((m) => m.x1);
   assert.deepEqual(ticks, [150, 200], 'evenly spaced');
   const nums = c.writing.filter((t) => /\d/.test(t.text));
   assert.ok(nums.every((t) => t.line_y > 200 + 8), 'numbers under the line');
@@ -369,13 +380,22 @@ test('signChart: arrows out to both ends, a tick per point, numbers under the ti
   assert.throws(() => M.signChart({ x: 0, y: 0, width: 100, points: [] }, 8), /points/);
 });
 
+test('fill_pdf passes curve and both on to the drawing (curve used to be dropped on the way)', async () => {
+  const pdf = await quiz();
+  const report = async (mk) => textOf(await call('fill_pdf', { pdf, out: path.join(os.tmpdir(), `hw-curve-${process.pid}.pdf`), marks: [{ page: 1, type: 'arrow', x1: 60, y1: 200, x2: 300, y2: 200, seed: 5, ...mk }] }));
+  const ink = async (mk) => fs.readFileSync((await report(mk)).match(/Saved (\S+)/)[1]);
+  const straight = await ink({ curve: 0 });
+  assert.ok(!straight.equals(await ink({ curve: 1 })), 'curve changes the drawing');
+  assert.ok((await ink({ curve: 0, both: true })).length > straight.length, 'both adds a second head');
+});
+
 test('fill_pdf draws a sign_chart mark as pen lines plus writing in the person\'s hand', async () => {
   const pdf = await quiz();
   const res = await call('fill_pdf', { pdf, marks: [{ page: 1, type: 'sign_chart', x: 120, y: 170, width: 160, points: ['a', 'b'], signs: ['+', '-', '+'] }] });
   assert.ok(!res.result.isError, textOf(res));
   const t = textOf(res);
-  assert.match(t, /mark 1 \(sign_chart\): on page 1 at y = 170, 4 pen lines and 5 pieces of writing/);
-  assert.match(t, /mark 4 \(page 1\): line from \(/, 'the ticks are reported as marks');
+  assert.match(t, /mark 1 \(sign_chart\): on page 1 at y = 170, 3 pen lines and 5 pieces of writing/);
+  assert.match(t, /mark 3 \(page 1\): line from \(/, 'the ticks are reported as marks');
   assert.ok((await inkLength(t.match(/Saved (\S+)/)[1])) > 1);
 });
 

@@ -29,6 +29,7 @@ const PDF = !globalThis.__HW_NO_PDF__;
 const pdfLib = () => require('../vendor/pdf-lib.min.js');
 const inspectPdf = (bytes, o) => require('./pdfinfo').inspect(bytes, o);
 
+const PEN_DEFAULT = 0.95; // points (see PEN0)
 const LOOK = { messiness: 0.3, variation: 0.4, neatness: 0.5, wordReuse: 0.25, bounce: 1.5, slantDelta: 0, wordSpacing: 1, scrawl: 0.35 }; // the Write tab's defaults, and scrawl (the Write tab has none)
 const DEFAULT_INK = '#1749b3';
 
@@ -118,12 +119,12 @@ function createTools(config) {
   }
 
   /**
-   * The letter height an answer is written at: a little off the one asked for, from its own seed (about 6%, at most 10%). Every answer
+   * The letter height an answer is written at: a little off the one asked for, from its own seed (about 9%, at most 15%; it was 6% and 10%, and in a blind test the owner's answer was clearly bigger than ours). Every answer
    * on an AI's page was exactly 7.5 pt; on the owner's own pages one row of working has 8 pt digits and the next 12.
    */
   function sizeVary(xhPt, seed) {
     const g = G.gaussian(G.mulberry32(((Number(seed) || 0) ^ 0x3c6ef372) >>> 0));
-    return Math.round(xhPt * Math.max(0.9, Math.min(1.1, 1 + 0.06 * g)) * 100) / 100;
+    return Math.round(xhPt * Math.max(0.85, Math.min(1.15, 1 + 0.09 * g)) * 100) / 100;
   }
 
   // ---- what earlier answers of the same document used (synth.remember), kept between calls --------------------------------
@@ -237,7 +238,9 @@ function createTools(config) {
   // HANDWRITING_PEN_PT): every call then uses them unless it says otherwise. The pen is in points and does not shrink with the
   // letters: a person who writes small does not use a thinner pen, and neither does an answer squeezed into its box.
   const XH0 = clampNum(config.letterPt, 4, 40, Sheet.DEFAULT_XH_PT);
-  const PEN0 = clampNum(config.penPt, 0.2, 5, Sheet.PEN_PER_XH * Sheet.DEFAULT_XH_PT);
+  // 0.95 pt by default: the owner's iPad pen measures 0.93 (their Derivatives #3, same method as ours: 1.02 measured on their ink
+  // against 1.25 on ours at 1.14) and a friend's pages 0.8. At 1.14 our ink read as bolder than theirs in a blind test.
+  const PEN0 = clampNum(config.penPt, 0.2, 5, PEN_DEFAULT);
   const penLook = (a) => ({ penPt: clampNum(a.pen_pt, 0.2, 5, PEN0) });
   // An em dash in a piece of writing is refused: it is the first thing that makes a fill read as machine text, and some assignments ban it outright.
   const EM_DASH = /\u2014/;
@@ -509,6 +512,8 @@ function createTools(config) {
         if (!inPage(x1, y1, 0, 0) || !inPage(x2, y2, 0, 0)) throw new Error(`${where}: the ${mk.type} from (${x1}, ${y1}) to (${x2}, ${y2}) is outside page ${page + 1}, which is ${sz.w} x ${sz.h} pt.`);
         if (Math.hypot(x2 - x1, y2 - y1) < 1) throw new Error(`${where}: the ${mk.type} starts and ends at the same point.`);
         geo = { type: mk.type, x1, y1, x2, y2 };
+        if (num('curve')) geo.curve = Number(mk.curve); // (it was in the schema but never reached the drawing)
+        if (mk.both === true && mk.type === 'arrow') geo.both = true;
         target = `${mk.type} from (${r1m(x1)}, ${r1m(y1)}) to (${r1m(x2)}, ${r1m(y2)})`;
         seedAt = [x1 + x2, y1 + y2];
       } else {
@@ -661,7 +666,7 @@ function createTools(config) {
           kind: { type: 'string', enum: ['text', 'math', 'mixed'], description: 'Default text. math: TeX only. mixed: words with math inside $...$ (or \\(...\\)) in one answer that flows and wraps like text, e.g. "The slope is $\\frac{3}{4}$, so $y = 3x + 1$." \\$ is a dollar sign. In text, a $ is just a character.' },
           width_pt: { type: 'number', description: 'Line width in points before it wraps. Default 400.' },
           letter_height_pt: { type: 'number', description: 'Height of a lowercase letter in points. Default 9.5 (or what the server was started with, --letter-pt), which looks like handwriting on a letter-size page. To match the person, compare an x on a page they wrote with an x you wrote and scale this number by the ratio (an x on paper is a little smaller than this number).' },
-          pen_pt: { type: 'number', description: 'The pen width in points, 0.2 to 5. It stays the same whatever the letter height (a real pen does not get thinner when someone writes smaller). Default 1.14, or what the server was started with (--pen-pt). Match the person: measure the width of their strokes on a page they wrote.' },
+          pen_pt: { type: 'number', description: 'The pen width in points, 0.2 to 5. It stays the same whatever the letter height (a real pen does not get thinner when someone writes smaller). Default 0.95, or what the server was started with (--pen-pt). Match the person: measure the width of their strokes on a page they wrote.' },
           hand: { type: 'boolean', description: 'Math rows placed by hand (default true): each row after the first starts a little off (or lines up at its & a little off) and leans a little, as a person writes steps under each other. false: ruler straight, as before.' },
           ink: { type: 'string', description: 'Pen colour as #rrggbb. Default #1749b3 (blue).' },
           seed: { type: 'integer', description: 'A whole number from 0 up (default 1). Another number gives another take of the same text: other examples of each letter and digit are chosen, so use it to re-roll a digit that came out badly. The same number always gives the same writing.' },
@@ -771,7 +776,7 @@ function createTools(config) {
           neatness: { type: 'number' },
           bounce: { type: 'number' },
           scrawl: { type: 'number' },
-          pen_pt: { type: 'number', description: 'The pen width in points (0.2 to 5), the same for every answer and mark whatever its letter height, also when an answer is shrunk to fit. Default 1.14, or what the server was started with (--pen-pt).' },
+          pen_pt: { type: 'number', description: 'The pen width in points (0.2 to 5), the same for every answer and mark whatever its letter height, also when an answer is shrunk to fit. Default 0.95, or what the server was started with (--pen-pt).' },
           hand: { type: 'boolean', description: 'Math rows placed by hand (default true): see write_text.' },
           notability: { type: 'boolean', description: 'Also save a Notability note (<name>-filled.note) with the PDF as its pages and the answers on top as pen strokes that can be edited in Notability. Default false.' },
           pen_width: { type: 'number', description: 'With notability: the pen width in note units. Default 1.05.' },
@@ -789,6 +794,7 @@ function createTools(config) {
                 points: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the critical numbers in order, as math ("-1", "0", "\\frac{\\pi}{6}"). Evenly spaced along the line.' },
                 signs: { type: 'array', items: { type: 'string' }, description: 'sign_chart: the sign of the derivative on each piece, one more than points ("+", "-", "+"). Leave a piece empty with "".' },
                 label: { type: 'string', description: "sign_chart: optional name at the left end, as math (f' or f'')." },
+                both: { type: 'boolean', description: 'arrow: a head at each end (a number line), drawn as one stroke.' },
                 curve: { type: 'number', description: 'arrow and line: how far it bows to one side, -1 to 1 (a quarter of its length at 1; the sign picks the side). Without it an arrow longer than about 15 letter heights sweeps in a gentle curve by itself, as a hand draws one across a page, and a shorter one is nearly straight.' },
                 text: { type: 'string', description: 'Aim at this printed text (found on that page; exact first, then ignoring case and extra spaces), instead of a rectangle. For example "B)".' },
                 nth: { type: 'integer', description: 'With text: which match on the page, from 1 (reading order). Default 1; the report says when there were more matches.' },
@@ -829,7 +835,7 @@ function createTools(config) {
                 redo: REDO_SCHEMA,
                 angle_deg: { type: 'number', description: 'Write this answer at a slant, in degrees (-45 to 45, positive rises to the right): a note squeezed diagonally into a margin or beside a graph. The box holds the turned writing. Default 0.' },
                 scrawl: { type: 'number', description: 'This answer\'s own scrawl (0 to 1), instead of the call\'s: a quick side note can be scrawlier than the main working.' },
-                same_size: { type: 'boolean', description: 'true: write this answer at exactly letter_height_pt. By default each answer is written a little bigger or smaller (about 6%, at most 10%, from its seed), as a hand does from one answer to the next; the report gives the size used.' },
+                same_size: { type: 'boolean', description: 'true: write this answer at exactly letter_height_pt. By default each answer is written a little bigger or smaller (about 9%, at most 15%, from its seed), as a hand does from one answer to the next; the report gives the size used.' },
                 stagger: { type: 'boolean', description: 'true: start this answer a little in from the left (differently on every answer, the right edge stays), so answers do not all start on one vertical line.' },
                 shrink_to_fit: { type: 'boolean', description: 'Last resort when wrapping and growing are not enough: make the letters smaller, down to min_size_ratio. Default true. false: never shrink (it wraps and grows, and reports DOES NOT FIT if that is not enough).' },
                 min_size_ratio: { type: 'number', description: 'The smallest the letters may be made, as a fraction of letter_height_pt (or the default 9.5 pt). Default 0.8, 0.3 at the lowest. Anything smaller than the size asked for is reported.' },

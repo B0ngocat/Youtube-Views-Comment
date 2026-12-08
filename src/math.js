@@ -427,6 +427,9 @@
     const messiness = opts.messiness;
     // wordReuse: a word the writer recorded (dy, dx, x, 12) is written back from their own strokes, as in plain text
     const ctx = { variation: opts.variation, messiness, usage: new Map(), missing: new Set(), substituted: new Set(), glyphs: true, standIns: new Set(), rhythm: true, wordReuse: opts.wordReuse, wordUse: new Map(), ids: [], runs: [], runNo: 0, scrawl: Math.max(0, Math.min(1, Number(opts.scrawl) || 0)), scrawlBig: opts.scrawlBig }; // ids: the examples written, in order (a redo compares them)
+    // In math every symbol is written on its own, so the writer's single letters are the right examples, more than in words:
+    // neatness a quarter higher (0.75 at the default). Without it a t in "3t" came from a word and read as an r (a blind test).
+    ctx.neat = 4 * Math.min(1, (opts.neatness === undefined ? 0.5 : Number(opts.neatness) || 0) + 0.25);
     Y.remember(ctx, opts.memory); // what earlier answers on the page used (synth.remember)
     const sample = Y.synthWord(style, 'x', G.mulberry32(1), { variation: 0, messiness: 0, usage: new Map(), missing: new Set(), rhythm: true });
     const ws = sample ? sample.strokes.flatMap((s) => s.pts.map((p) => p.w)).sort((a, b) => a - b) : [1.2];
@@ -969,8 +972,8 @@
         widest = Math.max(widest, prevEnd + Math.max(0, ln.up) * Math.abs(tanS));
         return;
       }
-      const loose = hrng && i > 0 ? hrng() * 1.0 * xh : 0; // more or less room under a row, as a hand leaves (0 to 1 x-height)
-      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (rowDown + up + 0.6) * xh) + loose; // rows with small fractions sit close on their page
+      const loose = hrng && i > 0 ? hrng() * 0.6 * xh : 0; // more or less room under a row, as a hand leaves (0 to 0.6 x-height: their rows are 1.85 digit heights apart)
+      base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (rowDown + up + (hrng ? 0.3 : 0.6)) * xh) + loose; // rows with small fractions sit close on their page; by hand an exponent nearly meets the row above
       baselines.push(base);
       const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
       const lined = aligned.length > 1 && ln.alignX !== undefined;

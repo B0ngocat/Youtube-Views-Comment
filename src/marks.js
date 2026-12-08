@@ -52,16 +52,30 @@
   function circle(m, rng, xh) {
     const cx = m.x + m.w / 2;
     const cy = m.y + m.h / 2;
-    // an ellipse through the rectangle's corners has radii 1.414 x half the sides; the extra covers the spiral and the wobble
-    const rx = (m.w / 2) * 1.5 + 0.45 * xh;
-    let ry = (m.h / 2) * 1.5 + 0.38 * xh;
-    // A hand circles a word with a loop, not a flat oval: measured on a writer's notes, 0.8 to 1.6 wide for each 1 tall. Round a
-    // wide target the loop is made taller (it reaches a little above and below the word) rather than squashed flat.
-    // Only so far, though: round a whole phrase the loop would be the size of the page, so it grows at most 2 letter heights.
-    const aspect = 1.25 + 0.35 * rng();
-    if (rx / ry > aspect) ry = Math.min(rx / aspect, ry + 2 * xh);
-    // a round loop tilts up to 15 degrees; a long oval round a phrase stays nearly level (tilted, its ends would swing over the lines)
-    const tilt = jit(rng, 0.26 * Math.min(1, (1.6 * ry) / rx));
+    let rx;
+    let ry;
+    let tilt;
+    if (m.w < 2.2 * m.h) {
+      // Round a short target ("(B)", a number) the owner draws a quick loop TALLER than it is wide, reaching well above and
+      // below the letters and narrower than the target: it holds the letter and cuts through the brackets (measured: 16 x 27
+      // pt round an 18 x 11 pt "(B)", and the same round their "(C)"). Tall enough first, then wide enough that the middle
+      // three quarters of the target stay inside, with room for the wobble.
+      const fy = 2.2 + 0.7 * rng();
+      const fx = 1.1 / Math.sqrt(1 - 1 / (fy * fy));
+      rx = 0.38 * m.w * fx + 0.3 * xh;
+      ry = (m.h / 2) * fy + 0.25 * xh;
+      tilt = jit(rng, 0.2);
+    } else {
+      // an ellipse through the rectangle's corners has radii 1.414 x half the sides; the extra covers the spiral and the wobble
+      rx = (m.w / 2) * 1.5 + 0.45 * xh;
+      ry = (m.h / 2) * 1.5 + 0.38 * xh;
+      // Round a wide target the loop is made taller (it reaches a little above and below the word) rather than squashed flat.
+      // Only so far, though: round a whole phrase the loop would be the size of the page, so it grows at most 2 letter heights.
+      const aspect = 1.25 + 0.35 * rng();
+      if (rx / ry > aspect) ry = Math.min(rx / aspect, ry + 2 * xh);
+      // a long oval round a phrase stays nearly level (tilted, its ends would swing over the lines)
+      tilt = jit(rng, 0.26 * Math.min(1, (1.6 * ry) / rx));
+    }
     const dir = rng() < 0.8 ? -1 : 1; // most people go round anticlockwise
     const a0 = -Math.PI / 2 + jit(rng, 0.6);
     // often a little past the start, now and then stopping just short of it
@@ -70,11 +84,16 @@
     const n = Math.ceil((sweep * Math.max(rx, ry)) / 1);
     const nz = G.makeNoise(rng);
     const ph = rng() * 40;
+    const egg = (0.05 + 0.1 * rng()) * (m.w < 2.2 * m.h ? 1 : 0.3); // round a long phrase the bulge would be lines tall
+    const eggAt = rng() * 2 * Math.PI;
+    const hook = (0.08 + 0.17 * rng()) * (m.w < 2.2 * m.h ? 1 : 0.3);
     const ctrl = [];
     for (let i = 0; i <= n; i++) {
       const t = i / n;
       const a = a0 + dir * sweep * t;
-      const f = 1 + k * (t - 0.5) + 0.045 * nz(ph + t * 5); // loopy: the radius wanders as the hand goes round
+      // loopy: the radius wanders as the hand goes round; lopsided (one side bulges, an egg, never a stamped ellipse); and
+      // the pen comes in from outside, so the start curls in with a little tail (only ever outwards, the target stays inside)
+      const f = (1 + k * (t - 0.5) + 0.045 * nz(ph + t * 5)) * (1 + egg * 0.5 * (1 + Math.cos(a - eggAt))) + hook * Math.max(0, 1 - t / 0.07) ** 2;
       const ex = rx * f * Math.cos(a);
       const ey = ry * f * Math.sin(a);
       ctrl.push([cx + ex * Math.cos(tilt) - ey * Math.sin(tilt), cy + ex * Math.sin(tilt) + ey * Math.cos(tilt)]);
@@ -198,17 +217,19 @@
       ctrl.push([m.x1 + (m.x2 - m.x1) * t + nx * b, m.y1 + (m.y2 - m.y1) * t + ny * b]);
     }
     const out = [shape(ctrl, rng, { amp: 0.1 * xh, wave: 25, pin: true })];
-    if (head) {
-      // the head points back along the end of the shaft, which on a curved arrow is not the way back to its start
-      const back = Math.atan2(ctrl[7][1] - ctrl[8][1], ctrl[7][0] - ctrl[8][0]);
+    // the head points back along the end of the shaft, which on a curved arrow is not the way back to its start
+    const headAt = (px, py, back) => {
       const hl = Math.min(1.3 * xh * (0.9 + 0.2 * rng()), 0.45 * len);
       for (const side of [-1, 1]) {
         const a = back + side * ((24 + 8 * rng()) * Math.PI) / 180;
         const l = hl * (0.92 + 0.16 * rng());
-        const tip = [m.x2 + jit(rng, 0.03) * xh, m.y2 + jit(rng, 0.03) * xh];
-        out.push(shape([tip, [m.x2 + l * Math.cos(a), m.y2 + l * Math.sin(a)]], rng, { amp: 0.03 * xh, wave: 6 }));
+        const tip = [px + jit(rng, 0.03) * xh, py + jit(rng, 0.03) * xh];
+        out.push(shape([tip, [px + l * Math.cos(a), py + l * Math.sin(a)]], rng, { amp: 0.03 * xh, wave: 6 }));
       }
-    }
+    };
+    if (head) headAt(m.x2, m.y2, Math.atan2(ctrl[7][1] - ctrl[8][1], ctrl[7][0] - ctrl[8][0]));
+    // m.both: a head at the start too, for a number line drawn in one stroke (two arrows out from the middle left a kink)
+    if (head && m.both) headAt(m.x1, m.y1, Math.atan2(ctrl[1][1] - ctrl[0][1], ctrl[1][0] - ctrl[0][0]));
     return out;
   }
 
@@ -296,10 +317,8 @@
     if (signs.length && signs.length !== points.length + 1) throw new Error(`a sign chart with ${points.length} points has ${points.length + 1} signs (one for each piece of the line), or none; got ${signs.length}`);
     const est = (t) => Math.max(1, t.replace(/\\[a-z]+|[{}^_ ]/g, (m) => (m.length > 1 ? 'x' : '')).length) * 0.75 * h; // about how wide it is written
     const xs = points.map((_, k) => x + (w * (k + 1)) / (points.length + 1));
-    const mid = x + w / 2;
     const marks = [
-      { type: 'arrow', x1: mid, y1: y, x2: x, y2: y },
-      { type: 'arrow', x1: mid, y1: y, x2: x + w, y2: y },
+      { type: 'arrow', x1: x, y1: y, x2: x + w, y2: y, both: true }, // one stroke, as a hand draws it, with a head at each end
       ...xs.map((px) => ({ type: 'line', x1: px, y1: y - 0.6 * h, x2: px + 0.05 * h, y2: y + 0.6 * h })),
     ];
     const writing = points.map((t, k) => ({ text: t, x: xs[k] - est(t) / 2, line_y: y + 3.1 * h, width: est(t) + 3 * h }));
