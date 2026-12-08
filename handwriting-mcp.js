@@ -1140,6 +1140,9 @@ function createTools(config) {
         // pen marks: every one is checked (page, rectangle, text found) before anything is drawn
         report.push(...(await marksFor(a, bytes, sizes, items, printed)));
         report.push(...Placing.warnings(inks, printed, sizes)); // quiet unless the writing covers printed text, another answer, or leaves the page
+        // and a mark (a circle, a line) drawn through an answer's writing: its strokes in page points, as writeInk puts them
+        const markInk = items.filter((it) => it.box.kind === 'mark').map((it, k) => ({ label: `mark ${k + 1}`, page: it.box.page, pts: it.placed.layout.strokes.flatMap((st) => st.pts.map((p) => ({ x: it.box.x + p.x * it.placed.K, y: it.box.y + p.y * it.placed.K }))) }));
+        report.push(...Placing.markWarnings(markInk, inks));
         const out = await Sheet.writeInk(PDFLib, bytes, items, Object.assign({ ink: inkOf(a), constant: true }, penLook(a)));
         const dest = a.out ? path.resolve(a.out) : outPath(safeName(path.basename(a.pdf).replace(/\.pdf$/i, '')) + '-filled.pdf');
         if (path.resolve(a.pdf) === dest) throw new Error('out is the same file as pdf. Choose another name; the original is never overwritten.');
@@ -3669,7 +3672,7 @@ module.exports = { createTools };
         Object.assign({}, look || {}, {
           xh: ENGINE_XH,
           width: Math.max(60, Math.round(box.w / K)),
-          lineHeight: step ? step / xhPt : box.kind === 'math' ? 3.4 : 3, // text at 2.5 let descenders touch the next line; the owner's rows of working are about 3.3 apart
+          lineHeight: step ? step / xhPt : box.kind === 'math' ? 2.8 : 3, // text at 2.5 let descenders touch the next line; the owner's rows of working are 2.4 to 3.3 apart
           snapLines: step ? true : undefined,
           sizeDrift: look && look.sizeDrift !== undefined ? look.sizeDrift : 0.35, // a short answer does not change size from word to word the way a page does
           scrawlBig: h > 3.4 * xhPt, // scrawl's now-and-then much bigger letter only where there is room for it, not on an answer line
@@ -4350,7 +4353,12 @@ module.exports = { createTools };
           const clear = (digitPair && gaps && gaps.digit) || (dotPair && gaps && gaps.dot) || clearance;
           if (clear && base !== null) {
             // nearest ink of the two letters ends up `want` apart, which varies a little like the writer's does
-            let want = Math.max(0.02, clear.median + clear.sd * 0.5 * G.gaussian(rng));
+            // Letters (not digits or a point) sit closer than the measured clearance: it is measured on the pairs the writer did NOT
+            // join, but their words also hold joined pairs, which sit closer, so words came out about 7% wider with more white gaps
+            // between letters than the writer's own (held-out test on the owner's words: 1.36 gaps a word against 0.93, width
+            // 1.69 against 1.58 heights; at 0.78 of the clearance, 0.8 and 1.56).
+            const tight = clear === clearance ? 0.78 : 1;
+            let want = Math.max(0.02, clear.median * tight + clear.sd * 0.5 * G.gaussian(rng));
             // a decimal point squeezed against its digits turns 71.45 into 7145, and digits that touch read as one
             if (dotPair) want = Math.max(want, 0.2);
             if (digitPair) want = Math.max(want, 0.15);
@@ -4886,7 +4894,8 @@ module.exports = { createTools };
     // opts.hand: a line written by hand does not start exactly under the one before. Its own stream, so the letters do not change.
     const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
     // and it rises a little to the right, as the owner's rows do on paper (1 to 2 degrees; y is down here, so up is negative)
-    const rise = () => (hrng && !o.snapLines ? -(0.012 + 0.01 * G.gaussian(hrng)) : 0); // not on printed ruled lines: it follows them
+    // (about 1.7 degrees give or take 0.9: their rows of working rise 1 to 8; a line of words rises less than a short row of math)
+    const rise = () => (hrng && !o.snapLines ? -(0.03 + 0.015 * G.gaussian(hrng)) : 0); // not on printed ruled lines: it follows them
     slope += rise();
     // opts.scrawl: each line leans its own way (about 3 degrees x scrawl) and tilts a little more, as fast notes do. Its own stream.
     const lrng = ctx.scrawl > 0 ? G.mulberry32(((Number(o.seed) || 1) ^ 0x3c6ef372) >>> 0) : null;
@@ -5799,8 +5808,14 @@ module.exports = { createTools };
     }
 
     /** A box for a single symbol: the writer's own if they have written it, else a stand-in. */
+    // A union the writer never wrote on its own is the capital U they write for it on paper ("(-inf, -1] U [1, inf)"): the clean drawn
+    // one looked machine-made next to their brackets. Their own U, from their samples, at the size they write it.
+    const ASIS = { '\u222a': 'U' };
+
     function symbol(c, sc, up, down) {
       const have = style.byChar.get(c);
+      const own = !(have && have.length) && ASIS[c] && (style.byChar.get(ASIS[c]) || []).length ? ASIS[c] : null;
+      if (own) return onAxis(written(own, sc), sc);
       const mine = have && have.length >= (OPERATORS.has(c) ? 2 : 1) ? written(c, sc) : null;
       if (mine) return OPERATORS.has(c) ? onAxis(mine, sc) : OPEN.has(c) || CLOSE.has(c) ? tameBracket(mine, sc) : c === ',' || c === ';' ? hang(mine, sc) : mine;
       let stand = standIn(c, sc, up, down);
@@ -6200,6 +6215,8 @@ module.exports = { createTools };
     const room = (ln) => Math.max(0, (o.width - 2 * margin) / xh - ln.w - 0.3);
     let walk = 0;
     let prevEnd = 0; // where the row above ends (x-heights from the margin), for a piece written beside it (\\>)
+    let prevStart = 0; // and where it starts, and how wide it is: a step solved under part of the one above (opts.hand)
+    let prevW = 0;
     let rowDown = 0; // how far the row above (with any piece beside it) reaches under its baseline
     const usable = (o.width - 2 * margin) / xh;
     lines.forEach((ln0, i) => {
@@ -6228,30 +6245,44 @@ module.exports = { createTools };
         widest = Math.max(widest, prevEnd + Math.max(0, ln.up) * Math.abs(tanS));
         return;
       }
-      const loose = hrng && i > 0 ? hrng() * 0.9 * xh : 0; // a little more or less room under a row, as a hand leaves
+      const loose = hrng && i > 0 ? hrng() * 1.0 * xh : 0; // more or less room under a row, as a hand leaves (0 to 1 x-height)
       base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (rowDown + up + 0.6) * xh) + loose; // rows with small fractions sit close on their page
       baselines.push(base);
       const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
       const lined = aligned.length > 1 && ln.alignX !== undefined;
       let dx = lined ? target - ln.alignX : 0;
       let tilt = 0;
+      let bow = 0;
+      const bowAt = (x) => (bow && ln.w > 0 ? bow * Math.sin((Math.PI * Math.max(0, Math.min(ln.w, x))) / ln.w) : 0);
       if (hrng) {
         const off = (hrng() * 2 - 1) * (lined ? 0.25 : 0.4);
         if (i > 0 && lined) dx = Math.max(dx === 0 ? 0 : -0.25, dx + off);
         else if (i > 0) {
-          walk = Math.min(room(ln), Math.max(-0.3, 0.7 * walk + 0.9 + 1.6 * G.gaussian(hrng)));
+          // Solving cascades: on the owner's page a step is often written under the part of the step above it that is being worked
+          // on (its right-hand half), now and then it starts again at the left, and otherwise it wanders on.
+          const r = hrng();
+          if (r < 0.45) walk = prevStart + (0.25 + 0.4 * hrng()) * prevW;
+          else if (r < 0.62) walk = 0.25 * walk + 0.8 * G.gaussian(hrng);
+          else walk = 0.7 * walk + 0.9 + 1.6 * G.gaussian(hrng);
+          walk = Math.min(room(ln), Math.max(-0.3, walk));
           dx = walk;
         }
-        tilt = 0.012 + 0.01 * G.gaussian(hrng); // rising about 0.7 degrees to the right, give or take 0.6: the owner's rows rise 1 to 2
+        // rising to the right as the owner's rows do: 1 to 2 degrees on one of their pages, 3 to 8 on their Derivatives #3 (measured
+        // on 200 dpi crops), so about 2.3 give or take 1.1; and bowing a little (a line by hand is not straight: up to about a fifth of
+        // an x-height in the middle)
+        tilt = 0.04 + 0.02 * G.gaussian(hrng);
+        bow = 0.09 * G.gaussian(hrng);
       }
       for (const s of ln.strokes) {
         strokes.push({
           taperStart: s.taperStart,
           taperEnd: s.taperEnd,
-          pts: s.pts.map((p) => ({ x: margin + (p.x + dx + p.y * tanS) * xh, y: base - (p.y + tilt * p.x) * xh + drift, w: p.w })),
+          pts: s.pts.map((p) => ({ x: margin + (p.x + dx + p.y * tanS) * xh, y: base - (p.y + tilt * p.x + bowAt(p.x)) * xh + drift, w: p.w })),
         });
       }
       prevEnd = dx + ln.w;
+      prevStart = dx;
+      prevW = ln.w;
       rowDown = ln.down;
       widest = Math.max(widest, dx + ln.w + Math.max(0, ln.up) * Math.abs(tanS));
     });
@@ -7521,9 +7552,11 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
     let ry = (m.h / 2) * 1.5 + 0.38 * xh;
     // A hand circles a word with a loop, not a flat oval: measured on a writer's notes, 0.8 to 1.6 wide for each 1 tall. Round a
     // wide target the loop is made taller (it reaches a little above and below the word) rather than squashed flat.
+    // Only so far, though: round a whole phrase the loop would be the size of the page, so it grows at most 2 letter heights.
     const aspect = 1.25 + 0.35 * rng();
-    if (rx / ry > aspect) ry = rx / aspect;
-    const tilt = jit(rng, 0.26);
+    if (rx / ry > aspect) ry = Math.min(rx / aspect, ry + 2 * xh);
+    // a round loop tilts up to 15 degrees; a long oval round a phrase stays nearly level (tilted, its ends would swing over the lines)
+    const tilt = jit(rng, 0.26 * Math.min(1, (1.6 * ry) / rx));
     const dir = rng() < 0.8 ? -1 : 1; // most people go round anticlockwise
     const a0 = -Math.PI / 2 + jit(rng, 0.6);
     // often a little past the start, now and then stopping just short of it
@@ -7648,7 +7681,8 @@ module.exports = { seal, unseal, isSealed, MIN_LENGTH };
     const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1);
     // m.curve (-1 to 1): how far the line bows out to one side, as a share of a quarter of its length. Without it a long arrow
     // (over about 15 letter heights: a hand sweeps those in an arc) curves a little either way, and a short one is all but straight.
-    const sweepArrow = head && m.curve === undefined && len > 15 * xh;
+    // (a long plain line too: the owner joins their working to the option they chose with one long sweeping stroke)
+    const sweepArrow = m.curve === undefined && len > 15 * xh;
     const bow = m.curve !== undefined ? Math.max(-1, Math.min(1, Number(m.curve) || 0)) * 0.25 * len : sweepArrow ? (rng() < 0.5 ? -1 : 1) * (0.08 + 0.1 * rng()) * len : jit(rng, 0.02) * len;
     const nx = -(m.y2 - m.y1) / len;
     const ny = (m.x2 - m.x1) / len;
@@ -8239,7 +8273,24 @@ function warnings(answers, printed, sizes) {
   return out;
 }
 
-module.exports = { ruleRuns, followFrom, ruleAt, ruleLabels, resolve, describe, inkBoxes, warnings, PLACES, LIFT, MIN_PITCH, MAX_PITCH };
+/**
+ * WARNING lines for pen marks drawn through writing: a circle or line whose ink passes over the lines of an answer (the owner never
+ * draws over their own answer). marks: [{label, page, pts: [{x, y}] in page points}]; answers as for warnings. A mark round an
+ * answer is fine: only ink inside an answer's line boxes (inset 1 pt) counts, and a few points are forgiven.
+ */
+function markWarnings(marks, answers) {
+  const out = [];
+  for (const m of marks) {
+    for (const a of answers) {
+      if (a.page !== m.page) continue;
+      const hits = m.pts.filter((p) => a.boxes.some((b) => p.x > b.x0 + 1 && p.x < b.x1 - 1 && p.y > b.y0 + 1 && p.y < b.y1 - 1)).length;
+      if (hits >= 4) out.push(`WARNING: ${m.label} runs through the writing of ${a.label}. Move the mark (or the answer) so it goes round or beside it, not over it.`);
+    }
+  }
+  return out;
+}
+
+module.exports = { ruleRuns, followFrom, ruleAt, ruleLabels, resolve, describe, inkBoxes, warnings, markWarnings, PLACES, LIFT, MIN_PITCH, MAX_PITCH };
 
 },
 };
