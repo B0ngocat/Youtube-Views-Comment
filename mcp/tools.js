@@ -25,6 +25,7 @@ const Marks = require('../src/marks');
 const G = require('../src/geometry');
 const Anchors = require('./anchors');
 const Placing = require('./placing');
+const Questions = require('./questions');
 const PDF = !globalThis.__HW_NO_PDF__;
 const pdfLib = () => require('../vendor/pdf-lib.min.js');
 const inspectPdf = (bytes, o) => require('./pdfinfo').inspect(bytes, o);
@@ -483,6 +484,86 @@ function createTools(config) {
     return lines;
   }
 
+  // ---- whole questions (fill_pdf `questions`): the AI says what, the owner's habits say where (mcp/questions.js) ----------------
+  /**
+   * Turns each question into an answer (its working), a circle round the chosen letter and, if asked, a sign chart, placed as the
+   * owner places them. Returns {lines: report lines, links: [{answer, label, seed}] for connectQuestions}.
+   */
+  function expandQuestions(a, printed, sizes) {
+    const list = Array.isArray(a.questions) ? a.questions : [];
+    const out = { lines: [], links: [] };
+    if (!list.length) return out;
+    if (!printed) throw new Error('questions: cannot read the printed text of this PDF to find the questions; place the answers with x and y instead.');
+    if (!Array.isArray(a.marks)) a.marks = [];
+    list.forEach((qa, i) => {
+      const where = `question ${i + 1}`;
+      const q0 = qa || {};
+      const page = Math.round(Number(q0.page)) - 1;
+      if (!(page >= 0 && page < sizes.length)) throw new Error(`${where}: page ${q0.page} does not exist (the PDF has ${sizes.length}).`);
+      const number = Math.round(Number(q0.number));
+      if (!(number >= 0)) throw new Error(`${where}: number is the question's printed number (4 for "4."), and it is missing.`);
+      const pg = printed[page];
+      const q = Questions.findQuestion(pg, number, sizes[page]);
+      if (!q) {
+        const nums = Questions.questionNumbers(pg, sizes[page]);
+        throw new Error(`${where}: there is no question ${number}. on page ${page + 1}. ${nums.length ? 'The numbers printed at the left of that page are ' + nums.join(', ') + '.' : 'No numbered questions were found on that page: place the answer with x and y.'}`);
+      }
+      const name = `${where} (${number}., page ${page + 1})`;
+      const said = [];
+      const seed = q0.seed === undefined || q0.seed === null || q0.seed === '' ? placeSeed(page, q.x, q.y, 'question ' + number) : seedOf(q0.seed, where).seed;
+      const xh = q0.letter_height_pt ? clampNum(q0.letter_height_pt, 4, 40, XH0) : XH0;
+      let label = null;
+      if (q0.choice !== undefined && q0.choice !== null && q0.choice !== '') {
+        const letter = String(q0.choice).replace(/[()\s]/g, '').toUpperCase();
+        const c = q.choices.find((k) => k.letter === letter);
+        if (!c) throw new Error(`${where}: question ${number} has no choice (${letter}) printed on page ${page + 1}${q.choices.length ? '; its choices are ' + q.choices.map((k) => '(' + k.letter + ')').join(' ') : ''}.`);
+        label = c.rect;
+        a.marks.push({ page: page + 1, type: 'circle', x: label.x, y: label.y, width: label.w, height: label.h, letter_height_pt: xh, seed: seed + 7 });
+        said.push(`circled (${letter})`);
+      }
+      const work = typeof q0.work === 'string' ? q0.work.trim() : '';
+      const chart = q0.sign_chart && typeof q0.sign_chart === 'object' ? q0.sign_chart : null;
+      if (!work && !label) throw new Error(`${where}: give the working (work), the chosen letter (choice), or both.`);
+      if (work || chart) {
+        const kind = q0.kind === 'text' || q0.kind === 'mixed' ? q0.kind : 'math';
+        const est = Questions.estimate(work || ' ', xh, kind);
+        const chartW = chart ? clampNum(chart.width, 6 * xh, 300, 11 * xh) : 0;
+        const side = kind === 'math' && /\\\\(?!>)/.test(work) ? Questions.estimate(work, xh, kind, true) : null;
+        const at = Questions.placeWork(q, est, sizes[page], { xh, seed, chart: chartW, place: q0.place, side });
+        if (!at) throw new Error(`${where}: there is no free space next to or under question ${number} for the working; place it with answers (x, y) instead.`);
+        if (chart) {
+          a.marks.push(Object.assign({ page: page + 1, type: 'sign_chart', x: at.chartAt ? at.chartAt.x : at.x, y: at.chartAt ? at.chartAt.y : at.y + 3 * xh, width: chartW, letter_height_pt: xh, seed: seed + 11 }, { points: chart.points, signs: chart.signs, label: chart.label }));
+          said.push('a sign chart');
+        }
+        if (work) {
+          const idx = a.answers.length;
+          a.answers.push({ page: page + 1, x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10, width: Math.round(at.w * 10) / 10, height: Math.round(at.h * 10) / 10, text: at.side ? work.replace(/\\\\(?!>)/g, '\\\\>') : work, kind, letter_height_pt: q0.letter_height_pt, seed: seed + 3 });
+          said.unshift(`working ${at.where === 'beside' ? 'beside the question' : 'under the choices'} (answer ${idx + 1})`);
+          if (label && q0.line !== false) out.links.push({ answer: idx, page, label, seed, force: q0.line === true, name });
+        }
+      }
+      out.lines.push(`${name}: ${said.join(', ')}.`);
+    });
+    return out;
+  }
+
+  /** The line from a question's working to its circled letter, when the letter is off to the right (Questions.connector). */
+  function connectQuestions(a, asked, inks) {
+    const lines = [];
+    for (const link of asked.links) {
+      const ink = inks.find((k) => k.answer === link.answer);
+      if (!ink || !ink.boxes.length) continue;
+      const x0 = Math.min(...ink.boxes.map((b) => b.x0));
+      const y0 = Math.min(...ink.boxes.map((b) => b.y0));
+      const box = { x: x0, y: y0, w: Math.max(...ink.boxes.map((b) => b.x1)) - x0, h: Math.max(...ink.boxes.map((b) => b.y1)) - y0 };
+      const ln = Questions.connector(box, link.label, link.seed);
+      if (!ln) continue;
+      a.marks.push(Object.assign({ page: link.page + 1, type: 'line', seed: link.seed + 13 }, ln));
+      lines.push(`${link.name}: a line from the end of the working towards the circled letter (line: false leaves it out).`);
+    }
+    return lines;
+  }
+
   // ---- pen marks (fill_pdf `marks`) ---------------------------------------------------------------
   const MARK_WORD = { circle: 'round', box: 'round', underline: 'under', strike: 'through', tick: 'on', cross: 'on', scribble: 'over' };
   const r1m = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -811,6 +892,26 @@ function createTools(config) {
               },
             },
           },
+          questions: {
+            type: 'array',
+            description: "The easiest way to answer printed questions: say WHAT to write and the tool decides WHERE, the way the person places it on their own homework (measured on their pages). For each question: its printed number, the letter chosen (circled, as they always do), and the working. Short working (one or two rows) usually goes beside the question in the white space right of the print; longer working goes in the blank space under the choices, starting under one of the first choices (not at the margin); when the circled letter ends up off to the right of the working, a long line sweeps from the end of the working towards it, as they draw one. Use answers and marks only for what this does not cover (an FRQ part, a note somewhere else, marking up a graph).",
+            items: {
+              type: 'object',
+              required: ['page', 'number'],
+              properties: {
+                page: { type: 'integer', description: 'Page number, from 1.' },
+                number: { type: 'integer', description: 'The question number as printed at the left ("4." is 4).' },
+                choice: { type: 'string', description: 'The letter chosen: "B". Circled round its printed label "(B)".' },
+                work: { type: 'string', description: 'The working, as the person would write it: math by default (rows split with \\\\), the steps they would really jot, not a full solution. kind changes it.' },
+                kind: { type: 'string', enum: ['math', 'mixed', 'text'], description: 'What work is (default math).' },
+                sign_chart: { type: 'object', description: 'A sign chart before the working, as for a "moving left" or increasing/decreasing question: {points: ["1","3"], signs: ["+","-","+"], label?}.', properties: { points: { type: 'array', items: { type: 'string' } }, signs: { type: 'array', items: { type: 'string' } }, label: { type: 'string' }, width: { type: 'number' } } },
+                place: { type: 'string', enum: ['auto', 'beside', 'below'], description: 'auto (default) picks as the person does; beside or below forces it.' },
+                line: { type: 'boolean', description: 'false: no line from the working to the circled letter, even where they would draw one.' },
+                letter_height_pt: { type: 'number' },
+                seed: { type: 'integer' },
+              },
+            },
+          },
           answers: {
             type: 'array',
             items: {
@@ -853,33 +954,35 @@ function createTools(config) {
         if (a.answers === undefined || a.answers === null) a.answers = [];
         if (!Array.isArray(a.answers)) throw new Error('answers must be a list of answers.');
         if (a.marks !== undefined && a.marks !== null && !Array.isArray(a.marks)) throw new Error('marks must be a list of marks.');
-        if (!a.answers.length && !(a.marks && a.marks.length)) throw new Error('Give at least one answer (answers) or one mark (marks).');
+        if (a.questions !== undefined && a.questions !== null && !Array.isArray(a.questions)) throw new Error('questions must be a list of questions.');
+        if (!a.answers.length && !(a.marks && a.marks.length) && !(a.questions && a.questions.length)) throw new Error('Give at least one answer (answers), one mark (marks) or one question (questions).');
         const PDFLib = pdfLib();
         const probe = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
         const sizes = probe.getPages().map((p) => {
           const v = p.getCropBox ? p.getCropBox() : p.getMediaBox();
           return { w: v.width, h: v.height };
         });
-        const charts = expandSignCharts(a, sizes);
-        // memory: the answers are one page, so a recorded word or example used in one answer is avoided in the next (synth.remember),
-        // and earlier calls on the same document count too (readMemory)
-        const carried = readMemory(path.resolve(a.pdf), loaded);
-        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: carried.memory });
-        const items = [];
-        const report = [...charts];
-        const problems = [];
-        const texProblems = [];
-        const previewJobs = [];
-        const inks = []; // each answer's ink in page points, for the warnings
-        // where the printed text is, so a box that grows stops above it (unless the answer says how far it may grow)
+        // where the printed text is: for questions, after_text, the ruled lines, how far a box may grow and the warnings
         let printed = null;
-        if (a.answers.length) { // also for after_text, the ruled lines and the warnings, which all need to know where the printed text and lines are
+        if (a.answers.length || (a.questions && a.questions.length)) {
           try {
             printed = await inspectPdf(bytes, { minRule: 36 });
           } catch {
             printed = null; // cannot read it: growth is limited by the bottom margin of the page only
           }
         }
+        const asked = expandQuestions(a, printed, sizes); // into answers and marks, placed as the person places them
+        const charts = expandSignCharts(a, sizes);
+        // memory: the answers are one page, so a recorded word or example used in one answer is avoided in the next (synth.remember),
+        // and earlier calls on the same document count too (readMemory)
+        const carried = readMemory(path.resolve(a.pdf), loaded);
+        const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: carried.memory });
+        const items = [];
+        const report = [...asked.lines, ...charts];
+        const problems = [];
+        const texProblems = [];
+        const previewJobs = [];
+        const inks = []; // each answer's ink in page points, for the warnings
         a.answers.forEach((ans, i) => {
           const where = `answer ${i + 1}`;
           const page = Math.round(Number(ans.page)) - 1;
@@ -946,12 +1049,13 @@ function createTools(config) {
             return;
           }
           items.push({ box, placed });
-          inks.push({ label, page, boxes: Placing.inkBoxes(box, placed) });
+          inks.push({ label, page, boxes: Placing.inkBoxes(box, placed), answer: i });
           report.push(fitReport(label, box, placed, pl.notes.concat(ruledNotes(pl, placed), drawnNotes(chk, placed), digitNotes(style, ans.text), redoLines(placed)), seedOf(ans.seed).given ? seedOf(ans.seed).seed : `own seed ${box.seed}`));
           const wantPreview = a.preview === true || a.preview === 'all' || (a.preview === 'digits' && /[0-9]/.test(ans.text));
           if (wantPreview) previewJobs.push({ label, placed });
         });
         if (problems.length || texProblems.length) throw new Error([texProblems.length ? texMessage(texProblems) : '', problems.length ? missingMessage(problems) : ''].filter(Boolean).join('\n\n')); // before a single stroke is drawn
+        report.push(...connectQuestions(a, asked, inks)); // the line from a question's working to its circled letter, now the working's ink is known
         // pen marks: every one is checked (page, rectangle, text found) before anything is drawn
         report.push(...(await marksFor(a, bytes, sizes, items, printed)));
         report.push(...Placing.warnings(inks, printed, sizes)); // quiet unless the writing covers printed text, another answer, or leaves the page

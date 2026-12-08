@@ -58,11 +58,11 @@
     if (m.w < 2.2 * m.h) {
       // Round a short target ("(B)", a number) the owner draws a quick loop TALLER than it is wide, reaching well above and
       // below the letters and narrower than the target: it holds the letter and cuts through the brackets (measured: 16 x 27
-      // pt round an 18 x 11 pt "(B)", and the same round their "(C)"). Tall enough first, then wide enough that the middle
-      // three quarters of the target stay inside, with room for the wobble.
-      const fy = 2.2 + 0.7 * rng();
+      // pt round an 18 x 11 pt "(B)"; round their "(C)" a tighter one, about 17 x 20). Tall enough first, then wide enough that
+      // the middle two thirds of the target stay inside, with room for the wobble.
+      const fy = 1.7 + 0.9 * rng();
       const fx = 1.1 / Math.sqrt(1 - 1 / (fy * fy));
-      rx = 0.38 * m.w * fx + 0.3 * xh;
+      rx = 0.32 * m.w * fx + 0.3 * xh;
       ry = (m.h / 2) * fy + 0.25 * xh;
       tilt = jit(rng, 0.2);
     } else {

@@ -67,6 +67,36 @@ Fitting an answer to its box (fill_pdf): too long for the box means, in this ord
   shorten the text; do not hand in a page where answers are at visibly different sizes. Wrapped lines follow the printed ruled
   lines under the box when there are some (see Placing answers); otherwise they are spaced evenly. Look at the page.
 
+MULTIPLE CHOICE: USE fill_pdf "questions". This is the system for placing things the way the person does. You decide WHAT to
+write; the tool decides WHERE, from measurements of the person's own homework (their Derivatives #3, which they could not tell
+apart from a page the tool filled this way except by one circle). Do not work out x and y for a multiple-choice question.
+  {"pdf": "/path/hw.pdf", "ink": "#151515", "questions": [
+    {"page": 1, "number": 1, "choice": "C"},
+    {"page": 1, "number": 2, "choice": "B", "work": "\\frac{3e^{3x}}{2\\cos 2x} \\\\ \\frac{3}{2}"},
+    {"page": 1, "number": 4, "choice": "B", "work": "3t^2 - 12t + 9 \\\\ 3(t-1)(t-3)",
+     "sign_chart": {"points": ["1", "3"], "signs": ["+", "-", "+"]}},
+    {"page": 2, "number": 9, "choice": "C", "kind": "mixed", "work": "$\\frac{(x-2)(x+2)}{(x-2)(x+1)}$ hole $x=2$, VA $x=-1$"}]}
+  number is the printed question number ("4." is 4), choice the letter. What the tool then does, as they do:
+  - circles the chosen letter's label, every time: a tall, slightly lopsided loop round "(B)" that cuts through the brackets;
+  - short working (one or two rows) usually goes BESIDE the question, right after the print, the rows written side by side;
+  - longer working goes in the blank space UNDER the choices, starting under one of the first choices, never at the margin;
+  - when the circled letter is then off to the right of the working, a long sagging line runs from the end of the working
+    towards it and stops short under the circle (line: false leaves it out);
+  - a sign_chart goes under the choices with the working beside it.
+  "place": "beside" or "below" forces the spot. The report says where each piece went; read its WARNING lines.
+  What stays YOUR job, and how they do it on their own pages:
+  1. The working is what they scribble, not a solution: one to three short rows, the key step and the value. No words, no
+     "therefore", no labels. About one question in five gets no working at all, only the circle (they did it in their head).
+  2. Write the steps they write: the derivative or the factored form, then the number. The final value is often written alone
+     as a fraction ("\\frac{3}{2}"), not as "= 3/2" at the end of a line.
+  3. A sign chart for "moving left/right", increasing/decreasing, extrema (sign_chart in the question).
+  4. Now and then (one or two questions a page, never all) they mark the printed question: a scribble over the terms that do not
+     matter in a limit, a short slash through a factor that cancels. Use marks for that (scribble, line), aimed at the print.
+  5. Everything for one page in ONE call (so no two answers reuse the same recorded word), "ink" the colour of the sheet they are
+     doing, and their letter size if you know it (letter_height_pt).
+  6. Free-response parts (a), (b), (c) are not multiple choice: place those with answers and after_text (below), with the same
+     rules for what to write.
+
 Placing answers (fill_pdf, inspect_pdf): you do not have to work out x, y and width. Give  "after_text"  (printed text on that page,
   such as "3." or "Name:"; "nth": 2 for the second match) instead of x and y/line_y, and  "place":
     "line"   on the printed ruled line that belongs to the text: a rule on its row to the right of it, else the first rule under it
@@ -227,7 +257,7 @@ Looking like THEIR page, not a generated one. Before you fill a worksheet, ask f
        "Step 1", "Der:", boxed answers, full stops after equations).
      - Too much writing. Their working is short: only the steps they would really write, nothing explained unless the question
        says "explain" or "justify", and big blank spaces left in the box. If a step is obvious to them, leave it out.
-     - Every answer the same size. Each answer is now written a little bigger or smaller by itself (about 6%; same_size: true
+     - Every answer the same size. Each answer is now written a little bigger or smaller by itself (about 9%; same_size: true
        turns it off for one answer), and rows of hand-placed math differ a little too. Their conclusions are a bit bigger than
        their working: give a final answer's letter_height_pt about 15% more than the working's.
      - One size and one slant everywhere reads as a font (compared with a writer's own fast class notes, Dec 7). Since then every

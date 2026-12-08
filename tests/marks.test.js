@@ -34,8 +34,8 @@ test('a circle round a short target is a tall loop that holds its middle, cuts i
     const d = M.draw({ type: 'circle', ...R0 }, { seed });
     assert.equal(d.strokes.length, 1);
     const poly = d.strokes[0].pts;
-    const l = R0.x + 0.12 * R0.w;
-    const r = R0.x + 0.88 * R0.w;
+    const l = R0.x + 0.18 * R0.w;
+    const r = R0.x + 0.82 * R0.w;
     for (const [x, y] of [[l, R0.y], [r, R0.y], [l, R0.y + R0.h], [r, R0.y + R0.h]]) assert.ok(inside(poly, x, y), `the middle of the target is inside, seed ${seed}`);
     const b = M.bounds(d.strokes);
     assert.ok(b.maxX - b.minX < R0.w + 40 && b.maxY - b.minY < R0.h + 40, 'not wildly bigger than the target');
@@ -300,7 +300,7 @@ test('fill_pdf stops before drawing anything when a mark is wrong', async () => 
   await bad({ marks: [{ page: 1, type: 'circle', x: 10, y: 10 }] }, /mark 1: the circle needs width and height/);
   await bad({ marks: [{ page: 1, type: 'arrow', x1: 10, y1: 10, x2: 10 }] }, /mark 1: the arrow needs x1, y1, x2 and y2/);
   await bad({ marks: [{ page: 1, type: 'arrow', x1: 10, y1: 10, x2: 900, y2: 10 }] }, /outside page 1/);
-  await bad({}, /Give at least one answer \(answers\) or one mark \(marks\)/);
+  await bad({}, /Give at least one answer \(answers\), one mark \(marks\) or one question \(questions\)/);
 });
 
 test('fill_pdf with notability: true puts the marks into the note as strokes', async () => {
