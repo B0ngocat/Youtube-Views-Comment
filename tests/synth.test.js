@@ -315,7 +315,8 @@ test('bounce adds a small up and down (1.5 unless asked otherwise), is the same 
   const { writeWord } = require('./synth-writer');
   const style = S.buildStyle('the quick brown fox jumps over lazy dog pack my box with five dozen jugs'.split(' ').map((w, i) => writeWord(w, { style: 'print', seed: i + 1 })));
   const text = 'the quick brown fox jumps over the lazy dog pack my box with five dozen jugs';
-  const run = (bounce) => Y.layout(style, text, { xh: 34, width: 500, seed: 3, wordReuse: 0, bounce }).strokes.map((s) => s.pts.map((p) => [p.x, p.y]));
+  // a width where no word sits right at the end of a line (bounce's lift moves a letter sideways by the slant, which can tip one over)
+  const run = (bounce) => Y.layout(style, text, { xh: 34, width: 560, seed: 3, wordReuse: 0, bounce }).strokes.map((s) => s.pts.map((p) => [p.x, p.y]));
   const plain = JSON.stringify(run(undefined));
   assert.equal(plain, JSON.stringify(run(1.5)), 'not asking is the default amount, 1.5');
   assert.notEqual(JSON.stringify(run(0)), plain, '0 is straight across');

@@ -40,9 +40,13 @@ const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
 const order = texts.map((t) => [rnd(), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 const foldOf = new Map(order.map((t, i) => [t, i % FOLDS]));
 
-/** The real word, cleaned the way the engine cleans a recorded stroke (resample and smooth), in pixels. */
+/**
+ * The real word, cleaned the way the engine cleans a recorded stroke (resample and smooth), in pixels. The engine resamples in units
+ * of the writer's own x-height (the word's fitted size, `initialView`), not the pad's guide: someone who writes at half the guide got
+ * their real words resampled twice as coarsely here, smoothed twice as much, and "generated strokes turn more" was the test's own doing.
+ */
 function realStrokes(w) {
-  const step = Al.STEP * w.xh;
+  const step = Al.STEP * w.xh * Al.initialView(w).s;
   return w.strokes.map((st) => {
     const pts = st.map((p) => ({ x: p[0], y: p[1], t: p[2], p: p[3] }));
     const rs = G.resample(pts, step);

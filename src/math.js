@@ -532,8 +532,14 @@
     }
 
     /** A box for a single symbol: the writer's own if they have written it, else a stand-in. */
+    // A union the writer never wrote on its own is the capital U they write for it on paper ("(-inf, -1] U [1, inf)"): the clean drawn
+    // one looked machine-made next to their brackets. Their own U, from their samples, at the size they write it.
+    const ASIS = { '\u222a': 'U' };
+
     function symbol(c, sc, up, down) {
       const have = style.byChar.get(c);
+      const own = !(have && have.length) && ASIS[c] && (style.byChar.get(ASIS[c]) || []).length ? ASIS[c] : null;
+      if (own) return onAxis(written(own, sc), sc);
       const mine = have && have.length >= (OPERATORS.has(c) ? 2 : 1) ? written(c, sc) : null;
       if (mine) return OPERATORS.has(c) ? onAxis(mine, sc) : OPEN.has(c) || CLOSE.has(c) ? tameBracket(mine, sc) : c === ',' || c === ';' ? hang(mine, sc) : mine;
       let stand = standIn(c, sc, up, down);
@@ -933,6 +939,8 @@
     const room = (ln) => Math.max(0, (o.width - 2 * margin) / xh - ln.w - 0.3);
     let walk = 0;
     let prevEnd = 0; // where the row above ends (x-heights from the margin), for a piece written beside it (\\>)
+    let prevStart = 0; // and where it starts, and how wide it is: a step solved under part of the one above (opts.hand)
+    let prevW = 0;
     let rowDown = 0; // how far the row above (with any piece beside it) reaches under its baseline
     const usable = (o.width - 2 * margin) / xh;
     lines.forEach((ln0, i) => {
@@ -961,30 +969,44 @@
         widest = Math.max(widest, prevEnd + Math.max(0, ln.up) * Math.abs(tanS));
         return;
       }
-      const loose = hrng && i > 0 ? hrng() * 0.9 * xh : 0; // a little more or less room under a row, as a hand leaves
+      const loose = hrng && i > 0 ? hrng() * 1.0 * xh : 0; // more or less room under a row, as a hand leaves (0 to 1 x-height)
       base = i === 0 ? margin + up * xh : base + Math.max(o.lineHeight * xh, (rowDown + up + 0.6) * xh) + loose; // rows with small fractions sit close on their page
       baselines.push(base);
       const drift = (rng() * 2 - 1) * 0.02 * o.messiness * xh;
       const lined = aligned.length > 1 && ln.alignX !== undefined;
       let dx = lined ? target - ln.alignX : 0;
       let tilt = 0;
+      let bow = 0;
+      const bowAt = (x) => (bow && ln.w > 0 ? bow * Math.sin((Math.PI * Math.max(0, Math.min(ln.w, x))) / ln.w) : 0);
       if (hrng) {
         const off = (hrng() * 2 - 1) * (lined ? 0.25 : 0.4);
         if (i > 0 && lined) dx = Math.max(dx === 0 ? 0 : -0.25, dx + off);
         else if (i > 0) {
-          walk = Math.min(room(ln), Math.max(-0.3, 0.7 * walk + 0.9 + 1.6 * G.gaussian(hrng)));
+          // Solving cascades: on the owner's page a step is often written under the part of the step above it that is being worked
+          // on (its right-hand half), now and then it starts again at the left, and otherwise it wanders on.
+          const r = hrng();
+          if (r < 0.45) walk = prevStart + (0.25 + 0.4 * hrng()) * prevW;
+          else if (r < 0.62) walk = 0.25 * walk + 0.8 * G.gaussian(hrng);
+          else walk = 0.7 * walk + 0.9 + 1.6 * G.gaussian(hrng);
+          walk = Math.min(room(ln), Math.max(-0.3, walk));
           dx = walk;
         }
-        tilt = 0.012 + 0.01 * G.gaussian(hrng); // rising about 0.7 degrees to the right, give or take 0.6: the owner's rows rise 1 to 2
+        // rising to the right as the owner's rows do: 1 to 2 degrees on one of their pages, 3 to 8 on their Derivatives #3 (measured
+        // on 200 dpi crops), so about 2.3 give or take 1.1; and bowing a little (a line by hand is not straight: up to about a fifth of
+        // an x-height in the middle)
+        tilt = 0.04 + 0.02 * G.gaussian(hrng);
+        bow = 0.09 * G.gaussian(hrng);
       }
       for (const s of ln.strokes) {
         strokes.push({
           taperStart: s.taperStart,
           taperEnd: s.taperEnd,
-          pts: s.pts.map((p) => ({ x: margin + (p.x + dx + p.y * tanS) * xh, y: base - (p.y + tilt * p.x) * xh + drift, w: p.w })),
+          pts: s.pts.map((p) => ({ x: margin + (p.x + dx + p.y * tanS) * xh, y: base - (p.y + tilt * p.x + bowAt(p.x)) * xh + drift, w: p.w })),
         });
       }
       prevEnd = dx + ln.w;
+      prevStart = dx;
+      prevW = ln.w;
       rowDown = ln.down;
       widest = Math.max(widest, dx + ln.w + Math.max(0, ln.up) * Math.abs(tanS));
     });

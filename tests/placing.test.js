@@ -487,3 +487,13 @@ test('layoutBox lineStep and synth snapLines: whole steps for tall math; without
   const snapped = X.layout(style, FRAC, { ...o, lineHeight: 2.5, snapLines: true }).baselines;
   snapped.slice(1).forEach((v, i) => assert.ok(Math.abs((v - snapped[i]) / lh - Math.round((v - snapped[i]) / lh)) < 1e-6, 'whole line heights'));
 });
+
+test('markWarnings: a mark drawn through an answer\'s writing is reported; one round it, or elsewhere, is not', () => {
+  const answers = [{ label: 'answer 1 (page 1)', page: 0, boxes: [{ x0: 100, y0: 100, x1: 200, y1: 115 }] }];
+  const ring = [];
+  for (let k = 0; k < 60; k++) ring.push({ x: 150 + 70 * Math.cos((k * Math.PI) / 30), y: 107 + 20 * Math.sin((k * Math.PI) / 30) });
+  assert.deepEqual(Placing.markWarnings([{ label: 'mark 1', page: 0, pts: ring }], answers), [], 'round it');
+  const through = Array.from({ length: 40 }, (_, k) => ({ x: 80 + 4 * k, y: 108 }));
+  assert.match(Placing.markWarnings([{ label: 'mark 2', page: 0, pts: through }], answers).join(), /mark 2 runs through the writing of answer 1/);
+  assert.deepEqual(Placing.markWarnings([{ label: 'mark 3', page: 1, pts: through }], answers), [], 'another page');
+});

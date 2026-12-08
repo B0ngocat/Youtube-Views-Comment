@@ -124,7 +124,7 @@ test('hand: rows of working that are not lined up wander like the owner\'s (on t
     starts.push(...x0.slice(1).map((x) => x - x0[0]));
     const gaps = hand.baselines.slice(1).map((b, i) => b - hand.baselines[i]);
     assert.ok(Math.max(...gaps) - Math.min(...gaps) > 0.2 * 34, 'rows are not evenly spaced');
-    assert.ok(gaps.every((g, k) => g >= ruler.baselines[k + 1] - ruler.baselines[k] - 1e-6), 'and never closer than the ruler would put them');
+    assert.ok(gaps.every((g, k) => g >= 0.86 * (ruler.baselines[k + 1] - ruler.baselines[k])), 'and never closer than the ruler would put them, less the 12% a row may be smaller');
   }
   const mean = starts.reduce((a, b) => a + b, 0) / starts.length;
   assert.ok(mean > 1.2 && mean < 6, 'on average rows start ' + mean.toFixed(2) + ' x-heights right of the first');
@@ -276,7 +276,7 @@ test('hand: each row of math is written a little bigger or smaller, the first as
   const ruler = heights(M.layout(tight, t, Object.assign({}, O, { seed: 4 })));
   const hand = heights(M.layout(tight, t, Object.assign({}, O, { seed: 4, hand: true })));
   const ratio = hand.map((h, i) => h / ruler[i]);
-  assert.ok(Math.abs(ratio[0] - 1) < 0.03, 'the first row is the size asked for: ' + ratio[0].toFixed(3));
+  assert.ok(Math.abs(ratio[0] - 1) < 0.08, 'the first row is the size asked for (a tilted row measures a little taller): ' + ratio[0].toFixed(3));
   assert.ok(ratio.every((r) => r > 0.85 && r < 1.17), ratio.map((r) => r.toFixed(2)).join(' '));
   assert.ok(Math.max(...ratio) - Math.min(...ratio) > 0.05, 'and they differ: ' + ratio.map((r) => r.toFixed(2)).join(' '));
 });

@@ -949,6 +949,9 @@ function createTools(config) {
         // pen marks: every one is checked (page, rectangle, text found) before anything is drawn
         report.push(...(await marksFor(a, bytes, sizes, items, printed)));
         report.push(...Placing.warnings(inks, printed, sizes)); // quiet unless the writing covers printed text, another answer, or leaves the page
+        // and a mark (a circle, a line) drawn through an answer's writing: its strokes in page points, as writeInk puts them
+        const markInk = items.filter((it) => it.box.kind === 'mark').map((it, k) => ({ label: `mark ${k + 1}`, page: it.box.page, pts: it.placed.layout.strokes.flatMap((st) => st.pts.map((p) => ({ x: it.box.x + p.x * it.placed.K, y: it.box.y + p.y * it.placed.K }))) }));
+        report.push(...Placing.markWarnings(markInk, inks));
         const out = await Sheet.writeInk(PDFLib, bytes, items, Object.assign({ ink: inkOf(a), constant: true }, penLook(a)));
         const dest = a.out ? path.resolve(a.out) : outPath(safeName(path.basename(a.pdf).replace(/\.pdf$/i, '')) + '-filled.pdf');
         if (path.resolve(a.pdf) === dest) throw new Error('out is the same file as pdf. Choose another name; the original is never overwritten.');

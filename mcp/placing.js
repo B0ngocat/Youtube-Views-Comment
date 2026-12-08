@@ -269,4 +269,21 @@ function warnings(answers, printed, sizes) {
   return out;
 }
 
-module.exports = { ruleRuns, followFrom, ruleAt, ruleLabels, resolve, describe, inkBoxes, warnings, PLACES, LIFT, MIN_PITCH, MAX_PITCH };
+/**
+ * WARNING lines for pen marks drawn through writing: a circle or line whose ink passes over the lines of an answer (the owner never
+ * draws over their own answer). marks: [{label, page, pts: [{x, y}] in page points}]; answers as for warnings. A mark round an
+ * answer is fine: only ink inside an answer's line boxes (inset 1 pt) counts, and a few points are forgiven.
+ */
+function markWarnings(marks, answers) {
+  const out = [];
+  for (const m of marks) {
+    for (const a of answers) {
+      if (a.page !== m.page) continue;
+      const hits = m.pts.filter((p) => a.boxes.some((b) => p.x > b.x0 + 1 && p.x < b.x1 - 1 && p.y > b.y0 + 1 && p.y < b.y1 - 1)).length;
+      if (hits >= 4) out.push(`WARNING: ${m.label} runs through the writing of ${a.label}. Move the mark (or the answer) so it goes round or beside it, not over it.`);
+    }
+  }
+  return out;
+}
+
+module.exports = { ruleRuns, followFrom, ruleAt, ruleLabels, resolve, describe, inkBoxes, warnings, markWarnings, PLACES, LIFT, MIN_PITCH, MAX_PITCH };

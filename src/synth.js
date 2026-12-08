@@ -508,7 +508,12 @@
           const clear = (digitPair && gaps && gaps.digit) || (dotPair && gaps && gaps.dot) || clearance;
           if (clear && base !== null) {
             // nearest ink of the two letters ends up `want` apart, which varies a little like the writer's does
-            let want = Math.max(0.02, clear.median + clear.sd * 0.5 * G.gaussian(rng));
+            // Letters (not digits or a point) sit closer than the measured clearance: it is measured on the pairs the writer did NOT
+            // join, but their words also hold joined pairs, which sit closer, so words came out about 7% wider with more white gaps
+            // between letters than the writer's own (held-out test on the owner's words: 1.36 gaps a word against 0.93, width
+            // 1.69 against 1.58 heights; at 0.78 of the clearance, 0.8 and 1.56).
+            const tight = clear === clearance ? 0.78 : 1;
+            let want = Math.max(0.02, clear.median * tight + clear.sd * 0.5 * G.gaussian(rng));
             // a decimal point squeezed against its digits turns 71.45 into 7145, and digits that touch read as one
             if (dotPair) want = Math.max(want, 0.2);
             if (digitPair) want = Math.max(want, 0.15);
@@ -1044,7 +1049,8 @@
     // opts.hand: a line written by hand does not start exactly under the one before. Its own stream, so the letters do not change.
     const hrng = o.hand ? G.mulberry32(((Number(o.seed) || 1) ^ 0x2c1b3c6d) >>> 0) : null;
     // and it rises a little to the right, as the owner's rows do on paper (1 to 2 degrees; y is down here, so up is negative)
-    const rise = () => (hrng && !o.snapLines ? -(0.012 + 0.01 * G.gaussian(hrng)) : 0); // not on printed ruled lines: it follows them
+    // (about 1.7 degrees give or take 0.9: their rows of working rise 1 to 8; a line of words rises less than a short row of math)
+    const rise = () => (hrng && !o.snapLines ? -(0.03 + 0.015 * G.gaussian(hrng)) : 0); // not on printed ruled lines: it follows them
     slope += rise();
     // opts.scrawl: each line leans its own way (about 3 degrees x scrawl) and tilts a little more, as fast notes do. Its own stream.
     const lrng = ctx.scrawl > 0 ? G.mulberry32(((Number(o.seed) || 1) ^ 0x3c6ef372) >>> 0) : null;

@@ -232,3 +232,12 @@ test('\\\\> puts the next piece beside the row above (side working), and under i
   assert.equal(narrow.baselines.length, 3, 'no room beside: it goes under, as a hand would');
   assert.deepEqual(M.parse('a \\\\> b').length, 2);
 });
+
+test('a union the writer never wrote is their own capital U (as written on paper), not a clean drawn one; without a U it is drawn', () => {
+  const withU = S.buildStyle(WORDS.concat(['U', 'U', 'Up']).map((w, i) => writeWord(w, { style: 'print', seed: 500 + i })));
+  assert.ok(withU.byChar.has('U') && !withU.byChar.has('∪'));
+  const l = M.layout(withU, 'a \\cup b', { xh: 34, width: 900, seed: 2 });
+  assert.deepEqual(l.standIns, [], 'nothing drawn for them');
+  assert.ok(l.strokes.length >= 3);
+  assert.deepEqual(lay('a \\cup b').standIns, ['∪'], 'a writer with no U still gets the drawn one');
+});

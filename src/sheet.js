@@ -90,7 +90,7 @@
         Object.assign({}, look || {}, {
           xh: ENGINE_XH,
           width: Math.max(60, Math.round(box.w / K)),
-          lineHeight: step ? step / xhPt : box.kind === 'math' ? 3.4 : 3, // text at 2.5 let descenders touch the next line; the owner's rows of working are about 3.3 apart
+          lineHeight: step ? step / xhPt : box.kind === 'math' ? 2.8 : 3, // text at 2.5 let descenders touch the next line; the owner's rows of working are 2.4 to 3.3 apart
           snapLines: step ? true : undefined,
           sizeDrift: look && look.sizeDrift !== undefined ? look.sizeDrift : 0.35, // a short answer does not change size from word to word the way a page does
           scrawlBig: h > 3.4 * xhPt, // scrawl's now-and-then much bigger letter only where there is room for it, not on an answer line

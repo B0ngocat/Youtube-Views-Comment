@@ -238,6 +238,12 @@ Looking like THEIR page, not a generated one. Before you fill a worksheet, ask f
        right, about 8 to 20). Circles are now round loose loops, not flat ovals, and a long arrow (over about 15 letter heights)
        sweeps in a curve by itself; "curve" (-1 to 1) sets how much and to which side. The pen stays one even width: the output
        is digital, like the person's note-taking app.
+     - From their Derivatives #3 (their best reference, Dec 8): rows of working rise to the right and cascade down and right (the
+       engine does this by itself for kind math); they circle the CHOICE letter (A) (B) on multiple choice, never their own writing
+       (fill_pdf now warns when a mark runs through an answer); they join their working to the chosen option with one long curved
+       line (a line mark: a long one curves by itself); they scribble over a part of the printed question they rule out; their
+       working is a few short rows, big blank space around it. On that sheet the ink was black ("ink": "#151515") and the letters
+       about 8.5 pt; on others blue and 7.5: match the sheet they are doing.
      - Since Dec 1 the engine also: avoids pasting the same recorded word or example in two answers of one fill_pdf or write_batch
        call (so give a page's answers in ONE call; when a document is filled in several calls, give each call the PDF the last
        one saved: its memory is in <that pdf>.hw-memory.json and is carried on), varies every copy of a digit a little, writes small fractions (1/2, x/2) and

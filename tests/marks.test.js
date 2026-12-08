@@ -445,3 +445,11 @@ test('a long arrow sweeps in a curve and its head follows the end of the curve; 
     assert.ok(diff < 0.75, 'a head stroke is within 43 degrees of the shaft: ' + diff.toFixed(2));
   }
 });
+
+test('a circle round a long phrase is a loose oval close round it, not a loop the size of the page', () => {
+  const phrase = { x: 100, y: 200, w: 190, h: 12 };
+  for (let seed = 0; seed < 10; seed++) {
+    const b = M.bounds(M.draw({ type: 'circle', ...phrase }, { seed, xh: 7.5 }).strokes);
+    assert.ok(b.maxY - b.minY < phrase.h + 7 * 7.5, `seed ${seed}: ${(b.maxY - b.minY).toFixed(1)} pt tall round a 12 pt phrase`);
+  }
+});

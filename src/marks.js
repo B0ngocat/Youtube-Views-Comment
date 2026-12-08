@@ -57,9 +57,11 @@
     let ry = (m.h / 2) * 1.5 + 0.38 * xh;
     // A hand circles a word with a loop, not a flat oval: measured on a writer's notes, 0.8 to 1.6 wide for each 1 tall. Round a
     // wide target the loop is made taller (it reaches a little above and below the word) rather than squashed flat.
+    // Only so far, though: round a whole phrase the loop would be the size of the page, so it grows at most 2 letter heights.
     const aspect = 1.25 + 0.35 * rng();
-    if (rx / ry > aspect) ry = rx / aspect;
-    const tilt = jit(rng, 0.26);
+    if (rx / ry > aspect) ry = Math.min(rx / aspect, ry + 2 * xh);
+    // a round loop tilts up to 15 degrees; a long oval round a phrase stays nearly level (tilted, its ends would swing over the lines)
+    const tilt = jit(rng, 0.26 * Math.min(1, (1.6 * ry) / rx));
     const dir = rng() < 0.8 ? -1 : 1; // most people go round anticlockwise
     const a0 = -Math.PI / 2 + jit(rng, 0.6);
     // often a little past the start, now and then stopping just short of it
@@ -184,7 +186,8 @@
     const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1);
     // m.curve (-1 to 1): how far the line bows out to one side, as a share of a quarter of its length. Without it a long arrow
     // (over about 15 letter heights: a hand sweeps those in an arc) curves a little either way, and a short one is all but straight.
-    const sweepArrow = head && m.curve === undefined && len > 15 * xh;
+    // (a long plain line too: the owner joins their working to the option they chose with one long sweeping stroke)
+    const sweepArrow = m.curve === undefined && len > 15 * xh;
     const bow = m.curve !== undefined ? Math.max(-1, Math.min(1, Number(m.curve) || 0)) * 0.25 * len : sweepArrow ? (rng() < 0.5 ? -1 : 1) * (0.08 + 0.1 * rng()) * len : jit(rng, 0.02) * len;
     const nx = -(m.y2 - m.y1) / len;
     const ny = (m.x2 - m.x1) / len;
