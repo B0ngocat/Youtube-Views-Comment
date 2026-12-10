@@ -124,3 +124,45 @@ test('climb scales how much a hand-written line rises (notes lines climb a quart
   };
   assert.ok(rise(lay(0.25)) < rise(lay(1)) - 5, `less climb: ${rise(lay(0.25)).toFixed(1)} against ${rise(lay(1)).toFixed(1)} px`);
 });
+
+test('a section tag is written before its heading and circled, small and round; notes can run front and back', async () => {
+  const rows = N.rowsOf({ sections: [{ tag: '2', heading: 'Industrias', items: ['x'] }] });
+  assert.equal(rows[0].text, '2  Industrias');
+  assert.equal(rows[0].tag, '2');
+  const p = N.plan({ sections: [{ tag: '2', heading: 'Industrias', items: ['x'] }] }, AREA, { xh: 8.5, seed: 1, measure });
+  assert.ok(Math.abs(p.lines[0].ring - 0.5 * 8.5 * 1.12) < 1e-6, 'the circle is as wide as the tag was measured');
+  assert.ok(!p.lines[0].underline, 'a circled heading is not also underlined');
+  // the tight circle: nearly round and close round its target, not the tall loop round an answer choice
+  const M = require('../src/marks');
+  for (let seed = 0; seed < 10; seed++) {
+    const b = M.bounds(M.draw({ type: 'circle', tight: true, x: 100, y: 100, w: 6, h: 12 }, { seed, xh: 8 }).strokes);
+    const w = b.maxX - b.minX;
+    const h = b.maxY - b.minY;
+    assert.ok(h < 22 && w < 22 && w / h > 0.7 && w / h < 1.45, `seed ${seed}: ${w.toFixed(1)} x ${h.toFixed(1)}`);
+  }
+  const notes = [
+    { page: 1, sections: [{ tag: 'a', heading: 'the lazy dog', items: ['pack my box'] }] }, // (the test writer has no digits)
+    { page: 2, sections: [{ tag: 'b', heading: 'sphinx', items: ['judge my vow'] }] },
+  ];
+  const res = await call('fill_pdf', { pdf: 'blank', out: path.join(tmp, 'two.pdf'), notes });
+  assert.ok(!res.result.isError, textOf(res));
+  const t = textOf(res);
+  assert.match(t, /notes \(page 1\): 2 written lines/);
+  assert.match(t, /notes \(page 2\): 2 written lines/);
+  assert.match(t, /1 numbers? circled/);
+  assert.doesNotMatch(t, /runs through the writing|DOES NOT FIT/, 'the circles are meant to be on their headings: no warnings');
+  const PDFLib = require('../vendor/pdf-lib.min.js');
+  assert.equal((await PDFLib.PDFDocument.load(fs.readFileSync(path.join(tmp, 'two.pdf')))).getPageCount(), 2, 'blank made two pages');
+});
+
+test('a line drawn between topics sits halfway between the line above and the heading, through neither', () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    const p = N.plan(sheet(4), AREA, { xh: 8.5, seed, measure });
+    for (const m of p.marks) {
+      const above = p.lines.filter((l) => l.y < m.y1 && Math.abs(l.x - m.x1) < 60).pop();
+      const below = p.lines.find((l) => l.y > m.y1 && Math.abs(l.x - m.x1) < 60);
+      if (!above || !below) continue;
+      assert.ok(m.y1 > above.y + above.down - 0.01 && m.y1 < below.y - below.up + 0.01, `seed ${seed}: the line at ${m.y1.toFixed(1)} clears both`);
+    }
+  }
+});

@@ -83,7 +83,12 @@ when it must, smaller writing only as a last resort.
         "Vaca Muerta → petróleo y gas (YPF)"]},
       {"heading": "2. Pobreza", "items": ["32,3% (1er sem. 2026) (F1)", "niños < 14: 44,5%"]}],
     "sources": ["F1 INDEC, pobreza 1er sem. 2026", "F2 Bloomberg Línea, export. 2025"]}}
-  "pdf": "blank" (or "blank:a4") is a fresh page; give a real PDF and "page" to write on it instead. What is yours to get right:
+  "pdf": "blank" (or "blank:a4") is a fresh page; give a real PDF and "page" to write on it instead. A sheet written front and
+  back is a LIST of these, each with its "page" (1 and 2): "blank" then makes both pages. A section's "tag" ("2") is written
+  before its heading and circled, small and round, as the person circles step numbers: use it to number the sections in the
+  order the person will use them (for an essay, the paragraph each section is for), which reads as ordinary numbering.
+  Put the facts the person will actually use first in each section, as full lines; anything extra goes under them as "sub"
+  details (smaller, after an arrow), so the main points stand out without being labelled as such. What is yours to get right:
   1. Notes, not sentences: key words, numbers, abbreviations (export., sem., mín.), arrows (→), "vs", "≈", "+". If the sheet's
      instructions say "no complete sentences", none at all.
   2. Short items: one fact a line, about 35 characters at most, or they wrap. Headings short too ("1. Industrias", not the

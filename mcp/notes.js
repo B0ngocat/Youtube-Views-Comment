@@ -33,7 +33,8 @@ const gauss = (rng) => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.P
 
 /**
  * The rows of the sheet before placing: {text, role: 'title' | 'heading' | 'item' | 'sub' | 'source', box, scale, indent}.
- * spec: {title, sections: [{heading, items: [string | {text, sub: [string], box, source}]}], sources: [string]}.
+ * spec: {title, sections: [{heading, tag?, items: [string | {text, sub: [string], box, source}]}], sources: [string]}. A tag ("2")
+ * is written before its heading and circled.
  */
 function rowsOf(spec, arrow) {
   const to = arrow || '→';
@@ -41,7 +42,10 @@ function rowsOf(spec, arrow) {
   const clean = (s) => String(s === undefined || s === null ? '' : s).replace(/^\s*[-•*·]\s+/, '').trim(); // no bullets: they write the line
   if (spec.title) rows.push({ text: clean(spec.title), role: 'title', scale: 1.3, indent: 0 });
   for (const sec of spec.sections || []) {
-    if (sec.heading) rows.push({ text: clean(sec.heading), role: 'heading', scale: 1.12, indent: 0 });
+    // tag: a number written before the heading and circled (their own notes circle step numbers: "②"), e.g. which paragraph
+    // of an essay the section is for
+    const tag = sec.tag !== undefined && sec.tag !== null && String(sec.tag).trim() ? String(sec.tag).trim() : '';
+    if (sec.heading || tag) rows.push({ text: (tag ? tag + '  ' : '') + clean(sec.heading), role: 'heading', scale: 1.12, indent: tag ? 0.4 : 0, tag });
     for (const it of sec.items || []) {
       const o = typeof it === 'string' ? { text: it } : it || {};
       const text = clean(o.text) + (o.source ? ` (${String(o.source).trim()})` : '');
@@ -147,14 +151,16 @@ function plan(spec, area, opts) {
       drift = Math.max(-0.4 * xh, Math.min(1.1 * xh, 0.6 * drift + 0.45 * xh * gauss(r2)));
       const x = colX + r.indent * xh + drift + (r.role === 'heading' ? -0.2 * xh : 0);
       if (rule && !startCol) {
-        const ry = baseY - (r.up + 0.8) * xh;
+        // halfway between the ink of the line above and the top of this one, so it never runs through either
+        const ry = (y + prev.down * xh + baseY - r.up * xh) / 2;
         marks.push({ type: 'line', x1: colX - 0.3 * xh, y1: ry, x2: colX + (0.55 + 0.4 * r2()) * colW, y2: ry + 0.5 * xh * gauss(r2), curve: 0 });
       }
       // a heading now and then underlined (not one that already has a line over it); boxes and underlines are drawn round the
       // line's own ink once it is written (the writing climbs, so they cannot be placed from the plan)
       const wraps = rows[i + 1] && rows[i + 1].cont; // a heading on two lines is not underlined (the line would run through the second)
       const underline = r.role === 'heading' && fresh && !wraps && !(rule && !startCol) && r2() < 0.4;
-      lines.push({ text: r.text, x, y: baseY, xh: xh * r.scale, role: r.role, w: r.w * xh, up: r.up * xh, down: r.down * xh, colRight: colX + colW, box: r.box, underline });
+      const ring = r.tag && fresh ? measure(r.tag).w * xh * r.scale : 0; // the width of the circled tag at the start of the line
+      lines.push({ text: r.text, x, y: baseY, xh: xh * r.scale, role: r.role, w: r.w * xh, up: r.up * xh, down: r.down * xh, colRight: colX + colW, box: r.box, underline: underline && !ring, ring });
       y = baseY;
       prev = r;
       first = false;

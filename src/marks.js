@@ -55,7 +55,13 @@
     let rx;
     let ry;
     let tilt;
-    if (m.w < 2.2 * m.h) {
+    if (m.tight) {
+      // a number circled in the writer's own notes ("②" before a step): a small, nearly round loop close round the digit
+      const r = (Math.max(m.w, m.h) / 2) * (1.12 + 0.18 * rng()) + 0.15 * xh;
+      rx = r * (0.88 + 0.2 * rng());
+      ry = r;
+      tilt = jit(rng, 0.15);
+    } else if (m.w < 2.2 * m.h) {
       // Round a short target ("(B)", a number) the owner draws a quick loop TALLER than it is wide, reaching well above and
       // below the letters and narrower than the target: it holds the letter and cuts through the brackets (measured: 16 x 27
       // pt round an 18 x 11 pt "(B)"; round their "(C)" a tighter one, about 17 x 20). Tall enough first, then wide enough that
@@ -84,9 +90,9 @@
     const n = Math.ceil((sweep * Math.max(rx, ry)) / 1);
     const nz = G.makeNoise(rng);
     const ph = rng() * 40;
-    const egg = (0.05 + 0.1 * rng()) * (m.w < 2.2 * m.h ? 1 : 0.3); // round a long phrase the bulge would be lines tall
+    const egg = (0.05 + 0.1 * rng()) * (m.tight ? 0.5 : m.w < 2.2 * m.h ? 1 : 0.3); // round a long phrase the bulge would be lines tall
     const eggAt = rng() * 2 * Math.PI;
-    const hook = (0.08 + 0.17 * rng()) * (m.w < 2.2 * m.h ? 1 : 0.3);
+    const hook = (0.08 + 0.17 * rng()) * (m.tight ? 0.4 : m.w < 2.2 * m.h ? 1 : 0.3);
     const ctrl = [];
     for (let i = 0; i <= n; i++) {
       const t = i / n;

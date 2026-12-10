@@ -567,16 +567,19 @@ function createTools(config) {
 
   // ---- a page of notes (fill_pdf `notes`): the AI gives the content, mcp/notes.js lays it out as the owner does -------------
   /** A blank letter (or A4) page, for notes written from scratch ("pdf": "blank"). */
-  async function blankPdf(kind) {
+  async function blankPdf(kind, pages) {
     const PDFLib = pdfLib();
     const doc = await PDFLib.PDFDocument.create();
-    doc.addPage(kind === 'blank:a4' ? [595.28, 841.89] : [612, 792]);
+    for (let i = 0; i < Math.max(1, Math.min(20, pages || 1)); i++) doc.addPage(kind === 'blank:a4' ? [595.28, 841.89] : [612, 792]);
     return new Uint8Array(await doc.save());
   }
 
   // lines of notes climb a quarter as much as a row of working: stacked close under each other, a full climb ran each line into
   // the one above (their notebook lines barely climb)
   const NOTES_CLIMB = 0.25;
+  // a row's box: as tall as a box can be and still be one answer line (sheet.layoutBox: 3.4 x-heights), so a tall capital or the
+  // writer's $ (2.7 x-heights) fits under its top; a shorter box pushed such a row down off its line and said DOES NOT FIT
+  const ROW = 3.35;
   const hashText = (t) => {
     let h = 2166136261;
     for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
@@ -590,8 +593,13 @@ function createTools(config) {
    */
   function expandNotes(a, sizes, style, look) {
     const out = { lines: [], post: [] };
-    const spec = a.notes;
-    if (!spec) return out;
+    const list = Array.isArray(a.notes) ? a.notes : a.notes ? [a.notes] : [];
+    for (const spec of list) notesPage(a, spec, sizes, style, look, out);
+    return out;
+  }
+
+  /** One page of notes into answers and marks (expandNotes). */
+  function notesPage(a, spec, sizes, style, look, out) {
     const page = Math.round(Number(spec.page === undefined ? 1 : spec.page)) - 1;
     if (!(page >= 0 && page < sizes.length)) throw new Error(`notes: page ${spec.page} does not exist (the PDF has ${sizes.length}).`);
     if (!Array.isArray(spec.sections) || !spec.sections.length) throw new Error('notes: give sections: [{heading, items: ["short line", {text, sub: ["detail"], box: true, source: "F1"}]}].');
@@ -605,7 +613,7 @@ function createTools(config) {
     const cache = new Map();
     const measure = (text) => {
       if (cache.has(text)) return cache.get(text);
-      const box = { page, x: 0, y: 0, w: 5000, h: 3 * R, text, kind: kindFor(text), xhPt: R, seed: ((base ^ hashText(text)) >>> 0) % 2147483647, auto: false, growTo: 3 * R, climb: NOTES_CLIMB };
+      const box = { page, x: 0, y: 0, w: 5000, h: ROW * R, text, kind: kindFor(text), xhPt: R, seed: ((base ^ hashText(text)) >>> 0) % 2147483647, auto: false, growTo: ROW * R, climb: NOTES_CLIMB };
       let m = { w: text.length * 0.5, up: 1.8, down: 0.6 };
       try {
         const placed = Sheet.layoutBox(style, box, quiet);
@@ -615,7 +623,7 @@ function createTools(config) {
           const x1 = Math.max(...bx.map((b) => b.x1));
           const y0 = Math.min(...bx.map((b) => b.y0));
           const y1 = Math.max(...bx.map((b) => b.y1));
-          m = { w: (x1 - Math.min(0, x0)) / R, up: (3 * R - y0) / R, down: Math.max(0, y1 - 3 * R) / R }; // y measured from the box's bottom, the line it sits on
+          m = { w: (x1 - Math.min(0, x0)) / R, up: (ROW * R - y0) / R, down: Math.max(0, y1 - ROW * R) / R }; // y measured from the box's bottom, the line it sits on
         }
       } catch {
         // a character with no sample: the answer check later stops the call and says which
@@ -631,14 +639,14 @@ function createTools(config) {
     // a little wider than measured, and the engine would wrap it
     for (const ln of got.lines) {
       const idx = a.answers.length;
-      a.answers.push({ page: page + 1, x: Math.round(ln.x * 10) / 10, line_y: Math.round(ln.y * 10) / 10, height: Math.round(3 * ln.xh * 10) / 10, width: Math.round(Math.min(sizes[page].w - ln.x - 4, Math.max(ln.w * 1.3 + 2 * ln.xh, ln.colRight - ln.x + 3 * ln.xh)) * 10) / 10, text: ln.text, kind: kindFor(ln.text), letter_height_pt: Math.round(ln.xh * 100) / 100, same_size: true, seed: ((base ^ hashText(ln.text)) >>> 0) % 2147483647, grow: false, shrink_to_fit: false, follow_lines: false, climb: NOTES_CLIMB });
-      if (ln.underline || ln.box) out.post.push({ answer: idx, page, underline: ln.underline, box: ln.box, xh: ln.xh });
+      a.answers.push({ page: page + 1, x: Math.round(ln.x * 10) / 10, line_y: Math.round(ln.y * 10) / 10, height: Math.round(ROW * ln.xh * 10) / 10, width: Math.round(Math.min(sizes[page].w - ln.x - 4, Math.max(ln.w * 1.3 + 2 * ln.xh, ln.colRight - ln.x + 3 * ln.xh)) * 10) / 10, text: ln.text, kind: kindFor(ln.text), letter_height_pt: Math.round(ln.xh * 100) / 100, same_size: true, seed: ((base ^ hashText(ln.text)) >>> 0) % 2147483647, grow: false, shrink_to_fit: false, follow_lines: false, climb: NOTES_CLIMB, notes_row: true });
+      if (ln.underline || ln.box || ln.ring) out.post.push({ answer: idx, page, underline: ln.underline, box: ln.box, ring: ln.ring, xh: ln.xh });
     }
     if (!Array.isArray(a.marks)) a.marks = [];
     got.marks.forEach((m, k) => a.marks.push(Object.assign({ page: page + 1, letter_height_pt: got.xh, seed: base + 101 + k }, m)));
     const n = got.lines.length;
-    out.lines.push(`notes (page ${page + 1}): ${n} written lines at ${got.xh} pt letters in ${got.columns === 1 ? 'one column' : 'two columns'}, ${got.marks.length} pen line${got.marks.length === 1 ? '' : 's'} between topics${out.post.length ? `, ${out.post.filter((p) => p.box).length} boxed, ${out.post.filter((p) => p.underline).length} underlined` : ''}. They are answers ${a.answers.length - n + 1} to ${a.answers.length} below.`);
-    return out;
+    const mine = out.post.filter((p) => p.page === page);
+    out.lines.push(`notes (page ${page + 1}): ${n} written lines at ${got.xh} pt letters in ${got.columns === 1 ? 'one column' : 'two columns'}, ${got.marks.length} pen line${got.marks.length === 1 ? '' : 's'} between topics${mine.length ? `, ${mine.filter((p) => p.box).length} boxed, ${mine.filter((p) => p.underline).length} underlined, ${mine.filter((p) => p.ring).length} numbers circled` : ''}. They are answers ${a.answers.length - n + 1} to ${a.answers.length} below.`);
   }
 
   /** Underlines (following the line's own climb) and boxes round notes lines, from their ink (Placing.inkBoxes). */
@@ -647,6 +655,11 @@ function createTools(config) {
       const ink = inks.find((k) => k.answer === p.answer);
       if (!ink || !ink.boxes.length) continue;
       const b = ink.boxes[0];
+      // the circled tag: a loop round the first characters of the line, as wide as the tag was measured
+      if (p.ring) {
+        const h = Math.min(b.y1 - b.y0, 1.65 * p.xh); // a digit's height, from the top of the line's ink
+        a.marks.push({ page: p.page + 1, type: 'circle', tight: true, x: b.x0, y: b.y0, width: Math.min(p.ring, b.x1 - b.x0), height: h, letter_height_pt: p.xh, seed: p.answer + 7005 });
+      }
       if (p.box) a.marks.push({ page: p.page + 1, type: 'box', x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, letter_height_pt: p.xh, seed: p.answer + 7001 });
       if (p.underline) {
         // the writing climbs to the right, so the line under it does too: from under its first letters to under its last
@@ -723,7 +736,7 @@ function createTools(config) {
           target = `${mk.type} ${MARK_WORD[mk.type]} the rectangle`;
         }
         if (!inPage(rect.x, rect.y, rect.w, rect.h)) throw new Error(`${where}: the rectangle (x ${r1m(rect.x)}, y ${r1m(rect.y)}, ${r1m(rect.w)} x ${r1m(rect.h)}) is outside page ${page + 1}, which is ${sz.w} x ${sz.h} pt.`);
-        geo = { type: mk.type, x: rect.x, y: rect.y, w: rect.w, h: rect.h, mid };
+        geo = { type: mk.type, x: rect.x, y: rect.y, w: rect.w, h: rect.h, mid, tight: mk.tight === true && mk.type === 'circle' };
         seedAt = [rect.x + rect.w / 2, rect.y + rect.h / 2];
         target += ` at x ${r1m(rect.x)}, y ${r1m(rect.y)}, ${r1m(rect.w)} x ${r1m(rect.h)} pt${how}`;
       }
@@ -987,13 +1000,13 @@ function createTools(config) {
             },
           },
           notes: {
-            type: 'object',
-            description: 'A page of notes (a reference sheet, a study guide, class notes) laid out the way the person lays out their own notes: give the CONTENT and the tool decides where every line goes. The title a little bigger at the top; each section with its heading set apart (a line drawn across between topics, a heading now and then underlined); items as short lines with no bullets; details indented under their item after an arrow; the key number boxed; every line starting a little off the last; the page filled, flowing into a second column only when it must, writing smaller only as a last resort. Use pdf "blank" (or "blank:a4") for a fresh page. Write it as notes, not as an outline of sentences: key words, numbers, abbreviations, arrows; each source written short by hand (never typed URLs).',
+            type: ['object', 'array'],
+            description: 'A page of notes (a reference sheet, a study guide, class notes) laid out the way the person lays out their own notes: give the CONTENT and the tool decides where every line goes. The title a little bigger at the top; each section with its heading set apart (a line drawn across between topics, a heading now and then underlined); items as short lines with no bullets; details indented under their item after an arrow; the key number boxed; every line starting a little off the last; the page filled, flowing into a second column only when it must, writing smaller only as a last resort. Use pdf "blank" (or "blank:a4") for a fresh page; a list of these (each with its page) is a sheet written front and back, and "blank" then makes as many pages. Write it as notes, not as an outline of sentences: key words, numbers, abbreviations, arrows; each source written short by hand (never typed URLs).',
             required: ['sections'],
             properties: {
               page: { type: 'integer', description: 'Page number, from 1 (default 1).' },
               title: { type: 'string' },
-              sections: { type: 'array', items: { type: 'object', properties: { heading: { type: 'string' }, items: { type: 'array', description: 'Each a short line ("Soja: US$ 21.442 M") or {text, sub: ["detail under it"], box: true (the key fact, once or twice a page), source: "F1"}.', items: {} } } } },
+              sections: { type: 'array', items: { type: 'object', properties: { heading: { type: 'string' }, tag: { type: 'string', description: 'A number written before the heading and circled, as the person numbers things ("2").' }, items: { type: 'array', description: 'Each a short line ("Soja: US$ 21.442 M") or {text, sub: ["detail under it"], box: true (the key fact, once or twice a page), source: "F1"}.', items: {} } } } },
               sources: { type: 'array', items: { type: 'string' }, description: 'Short, as written by hand: "F1 INDEC, pobreza 1er sem. 2026". Written under the heading "Fuentes" (sources_heading changes it).' },
               sources_heading: { type: 'string' },
               letter_height_pt: { type: 'number', description: 'The size to aim for (default the person\'s).' },
@@ -1061,12 +1074,14 @@ function createTools(config) {
       async run(a) {
         const loaded = await load();
         const { style } = loaded;
-        const bytes = a.pdf === 'blank' || a.pdf === 'blank:a4' ? await blankPdf(a.pdf) : readPdf(a.pdf); // a fresh page for notes
+        // a fresh page for notes, or as many as the notes ask for (a reference sheet written front and back is two)
+        const notePages = (Array.isArray(a.notes) ? a.notes : a.notes ? [a.notes] : []).map((n) => Math.round(Number(n && n.page !== undefined ? n.page : 1)) || 1);
+        const bytes = a.pdf === 'blank' || a.pdf === 'blank:a4' ? await blankPdf(a.pdf, Math.max(1, ...notePages)) : readPdf(a.pdf);
         if (a.answers === undefined || a.answers === null) a.answers = [];
         if (!Array.isArray(a.answers)) throw new Error('answers must be a list of answers.');
         if (a.marks !== undefined && a.marks !== null && !Array.isArray(a.marks)) throw new Error('marks must be a list of marks.');
         if (a.questions !== undefined && a.questions !== null && !Array.isArray(a.questions)) throw new Error('questions must be a list of questions.');
-        if (a.notes !== undefined && a.notes !== null && (typeof a.notes !== 'object' || Array.isArray(a.notes))) throw new Error('notes must be one object: {page, title, sections: [{heading, items}], sources}.');
+        if (a.notes !== undefined && a.notes !== null && (typeof a.notes !== 'object' || (Array.isArray(a.notes) && !a.notes.every((n) => n && typeof n === 'object' && !Array.isArray(n))))) throw new Error('notes must be one page of notes {page, title, sections: [{heading, items}], sources}, or a list of them (one per page).');
         if (!a.answers.length && !(a.marks && a.marks.length) && !(a.questions && a.questions.length) && !a.notes) throw new Error('Give at least one answer (answers), one mark (marks), one question (questions) or a page of notes (notes).');
         const PDFLib = pdfLib();
         const probe = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
@@ -1164,7 +1179,9 @@ function createTools(config) {
           }
           items.push({ box, placed });
           inks.push({ label, page, boxes: Placing.inkBoxes(box, placed), answer: i });
-          report.push(fitReport(label, box, placed, pl.notes.concat(ruledNotes(pl, placed), drawnNotes(chk, placed), digitNotes(style, ans.text), redoLines(placed)), seedOf(ans.seed).given ? seedOf(ans.seed).seed : `own seed ${box.seed}`));
+          // a line of notes was placed by the notes plan, which measured it: its own fit line would only be noise (a tall capital
+          // over the top of its one-line box is "does not fit" here, and that is fine on a page of notes); one too wide is reported
+          if (!ans.notes_row || placed.tooWide) report.push(fitReport(label, box, placed, pl.notes.concat(ruledNotes(pl, placed), drawnNotes(chk, placed), digitNotes(style, ans.text), redoLines(placed)), seedOf(ans.seed).given ? seedOf(ans.seed).seed : `own seed ${box.seed}`));
           const wantPreview = a.preview === true || a.preview === 'all' || (a.preview === 'digits' && /[0-9]/.test(ans.text));
           if (wantPreview) previewJobs.push({ label, placed });
         });
@@ -1176,7 +1193,8 @@ function createTools(config) {
         report.push(...Placing.warnings(inks, printed, sizes)); // quiet unless the writing covers printed text, another answer, or leaves the page
         // and a mark (a circle, a line) drawn through an answer's writing: its strokes in page points, as writeInk puts them
         const markInk = items.filter((it) => it.box.kind === 'mark').map((it, k) => ({ label: `mark ${k + 1}`, page: it.box.page, pts: it.placed.layout.strokes.flatMap((st) => st.pts.map((p) => ({ x: it.box.x + p.x * it.placed.K, y: it.box.y + p.y * it.placed.K }))) }));
-        report.push(...Placing.markWarnings(markInk, inks));
+        // (a page of notes draws its circles, boxes and underlines on its own lines on purpose: not warned about)
+        report.push(...Placing.markWarnings(markInk, inks.filter((k) => !(a.answers[k.answer] && a.answers[k.answer].notes_row))));
         const out = await Sheet.writeInk(PDFLib, bytes, items, Object.assign({ ink: inkOf(a), constant: true }, penLook(a)));
         const dest = a.out ? path.resolve(a.out) : outPath(safeName(path.basename(a.pdf).replace(/\.pdf$/i, '')) + '-filled.pdf');
         if (path.resolve(a.pdf) === dest) throw new Error('out is the same file as pdf. Choose another name; the original is never overwritten.');
