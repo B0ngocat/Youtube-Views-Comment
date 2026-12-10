@@ -26,6 +26,7 @@ const G = require('../src/geometry');
 const Anchors = require('./anchors');
 const Placing = require('./placing');
 const Questions = require('./questions');
+const Notes = require('./notes');
 const PDF = !globalThis.__HW_NO_PDF__;
 const pdfLib = () => require('../vendor/pdf-lib.min.js');
 const inspectPdf = (bytes, o) => require('./pdfinfo').inspect(bytes, o);
@@ -564,6 +565,99 @@ function createTools(config) {
     return lines;
   }
 
+  // ---- a page of notes (fill_pdf `notes`): the AI gives the content, mcp/notes.js lays it out as the owner does -------------
+  /** A blank letter (or A4) page, for notes written from scratch ("pdf": "blank"). */
+  async function blankPdf(kind) {
+    const PDFLib = pdfLib();
+    const doc = await PDFLib.PDFDocument.create();
+    doc.addPage(kind === 'blank:a4' ? [595.28, 841.89] : [612, 792]);
+    return new Uint8Array(await doc.save());
+  }
+
+  // lines of notes climb a quarter as much as a row of working: stacked close under each other, a full climb ran each line into
+  // the one above (their notebook lines barely climb)
+  const NOTES_CLIMB = 0.25;
+  const hashText = (t) => {
+    let h = 2166136261;
+    for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+    return h >>> 0;
+  };
+
+  /**
+   * Turns notes into one answer per written line (each sits on its own line_y, so no line is wrapped or moved by the engine) and
+   * pen lines between topics. Every line is measured first with the engine itself, at the same seed it is written with, so
+   * the plan knows how wide it really is. Returns {lines: report lines, post: [{answer, underline, box}]} for markNotes.
+   */
+  function expandNotes(a, sizes, style, look) {
+    const out = { lines: [], post: [] };
+    const spec = a.notes;
+    if (!spec) return out;
+    const page = Math.round(Number(spec.page === undefined ? 1 : spec.page)) - 1;
+    if (!(page >= 0 && page < sizes.length)) throw new Error(`notes: page ${spec.page} does not exist (the PDF has ${sizes.length}).`);
+    if (!Array.isArray(spec.sections) || !spec.sections.length) throw new Error('notes: give sections: [{heading, items: ["short line", {text, sub: ["detail"], box: true, source: "F1"}]}].');
+    for (const s of [spec.title, ...spec.sections.flatMap((sec) => [sec.heading, ...(sec.items || []).map((it) => (typeof it === 'string' ? it : it && it.text))]), ...(spec.sources || [])]) {
+      if (typeof s === 'string') banEmDash(s, 'notes');
+    }
+    const base = spec.seed === undefined ? placeSeed(page, 0, 0, 'notes ' + (spec.title || '')) : seedOf(spec.seed, 'notes').seed;
+    const kindFor = (t) => (/\$[^$]+\$/.test(t) ? 'mixed' : 'text');
+    const quiet = Object.assign({}, look, { memory: undefined });
+    const R = 10; // measured at 10 pt per x-height, scaled to the size chosen (the engine works in x-heights)
+    const cache = new Map();
+    const measure = (text) => {
+      if (cache.has(text)) return cache.get(text);
+      const box = { page, x: 0, y: 0, w: 5000, h: 3 * R, text, kind: kindFor(text), xhPt: R, seed: ((base ^ hashText(text)) >>> 0) % 2147483647, auto: false, growTo: 3 * R, climb: NOTES_CLIMB };
+      let m = { w: text.length * 0.5, up: 1.8, down: 0.6 };
+      try {
+        const placed = Sheet.layoutBox(style, box, quiet);
+        const bx = Placing.inkBoxes(box, placed);
+        if (bx.length) {
+          const x0 = Math.min(...bx.map((b) => b.x0));
+          const x1 = Math.max(...bx.map((b) => b.x1));
+          const y0 = Math.min(...bx.map((b) => b.y0));
+          const y1 = Math.max(...bx.map((b) => b.y1));
+          m = { w: (x1 - Math.min(0, x0)) / R, up: (3 * R - y0) / R, down: Math.max(0, y1 - 3 * R) / R }; // y measured from the box's bottom, the line it sits on
+        }
+      } catch {
+        // a character with no sample: the answer check later stops the call and says which
+      }
+      cache.set(text, m);
+      return m;
+    };
+    const area = Notes.areaOf(spec, sizes[page]);
+    const xh = spec.letter_height_pt ? clampNum(spec.letter_height_pt, 4, 40, XH0) : XH0;
+    const got = Notes.plan(spec, area, { xh, min_xh: clampNum(spec.min_letter_height_pt, 4, 40, Math.min(xh, 6)), seed: base, columns: spec.columns, measure, arrow: style.byChar.has('→') ? '→' : '$\\to$' }); // their own arrow, else the math one (drawn as a stand-in)
+    if (!got.fits) throw new Error(`notes: they do not fit on page ${page + 1} even at ${got.xh} pt letters in two columns. Cut them down (key points only, as a person would on one sheet), or lower min_letter_height_pt.`);
+    // each line's box has room to spare on the right: written for real it picks other examples (the page's memory) and comes out
+    // a little wider than measured, and the engine would wrap it
+    for (const ln of got.lines) {
+      const idx = a.answers.length;
+      a.answers.push({ page: page + 1, x: Math.round(ln.x * 10) / 10, line_y: Math.round(ln.y * 10) / 10, height: Math.round(3 * ln.xh * 10) / 10, width: Math.round(Math.min(sizes[page].w - ln.x - 4, Math.max(ln.w * 1.3 + 2 * ln.xh, ln.colRight - ln.x + 3 * ln.xh)) * 10) / 10, text: ln.text, kind: kindFor(ln.text), letter_height_pt: Math.round(ln.xh * 100) / 100, same_size: true, seed: ((base ^ hashText(ln.text)) >>> 0) % 2147483647, grow: false, shrink_to_fit: false, follow_lines: false, climb: NOTES_CLIMB });
+      if (ln.underline || ln.box) out.post.push({ answer: idx, page, underline: ln.underline, box: ln.box, xh: ln.xh });
+    }
+    if (!Array.isArray(a.marks)) a.marks = [];
+    got.marks.forEach((m, k) => a.marks.push(Object.assign({ page: page + 1, letter_height_pt: got.xh, seed: base + 101 + k }, m)));
+    const n = got.lines.length;
+    out.lines.push(`notes (page ${page + 1}): ${n} written lines at ${got.xh} pt letters in ${got.columns === 1 ? 'one column' : 'two columns'}, ${got.marks.length} pen line${got.marks.length === 1 ? '' : 's'} between topics${out.post.length ? `, ${out.post.filter((p) => p.box).length} boxed, ${out.post.filter((p) => p.underline).length} underlined` : ''}. They are answers ${a.answers.length - n + 1} to ${a.answers.length} below.`);
+    return out;
+  }
+
+  /** Underlines (following the line's own climb) and boxes round notes lines, from their ink (Placing.inkBoxes). */
+  function markNotes(a, noted, inks) {
+    for (const p of noted.post) {
+      const ink = inks.find((k) => k.answer === p.answer);
+      if (!ink || !ink.boxes.length) continue;
+      const b = ink.boxes[0];
+      if (p.box) a.marks.push({ page: p.page + 1, type: 'box', x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, letter_height_pt: p.xh, seed: p.answer + 7001 });
+      if (p.underline) {
+        // the writing climbs to the right, so the line under it does too: from under its first letters to under its last
+        const lineH = 2.4 * p.xh;
+        const climb = Math.max(0, b.y1 - b.y0 - lineH);
+        const y1 = b.y1 - 0.2 * p.xh;
+        a.marks.push({ page: p.page + 1, type: 'line', x1: b.x0 - 0.2 * p.xh, y1, x2: b.x1 + 0.3 * p.xh, y2: y1 - climb, curve: 0, letter_height_pt: p.xh, seed: p.answer + 7003 });
+      }
+    }
+  }
+
   // ---- pen marks (fill_pdf `marks`) ---------------------------------------------------------------
   const MARK_WORD = { circle: 'round', box: 'round', underline: 'under', strike: 'through', tick: 'on', cross: 'on', scribble: 'over' };
   const r1m = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -851,7 +945,7 @@ function createTools(config) {
         type: 'object',
         required: ['pdf'],
         properties: {
-          pdf: { type: 'string', description: 'Path to the PDF.' },
+          pdf: { type: 'string', description: 'Path to the PDF, or "blank" ("blank:a4") for a fresh page to write notes on.' },
           out: { type: 'string', description: 'Where to save. Default: <name>-filled.pdf in the output folder.' },
           ink: { type: 'string', description: 'Pen colour as #rrggbb. Default #1749b3.' },
           neatness: { type: 'number' },
@@ -890,6 +984,23 @@ function createTools(config) {
                 letter_height_pt: { type: 'number', description: 'The pen is the one answers use at this letter height (default 9.5), and the loop padding, arrow head and default tick size follow it. Give the same value as the writing on the page.' },
                 seed: { type: 'integer', description: 'A whole number from 0 up. Without one, the mark gets its own seed from where it sits, so two circles are never identical.' },
               },
+            },
+          },
+          notes: {
+            type: 'object',
+            description: 'A page of notes (a reference sheet, a study guide, class notes) laid out the way the person lays out their own notes: give the CONTENT and the tool decides where every line goes. The title a little bigger at the top; each section with its heading set apart (a line drawn across between topics, a heading now and then underlined); items as short lines with no bullets; details indented under their item after an arrow; the key number boxed; every line starting a little off the last; the page filled, flowing into a second column only when it must, writing smaller only as a last resort. Use pdf "blank" (or "blank:a4") for a fresh page. Write it as notes, not as an outline of sentences: key words, numbers, abbreviations, arrows; each source written short by hand (never typed URLs).',
+            required: ['sections'],
+            properties: {
+              page: { type: 'integer', description: 'Page number, from 1 (default 1).' },
+              title: { type: 'string' },
+              sections: { type: 'array', items: { type: 'object', properties: { heading: { type: 'string' }, items: { type: 'array', description: 'Each a short line ("Soja: US$ 21.442 M") or {text, sub: ["detail under it"], box: true (the key fact, once or twice a page), source: "F1"}.', items: {} } } } },
+              sources: { type: 'array', items: { type: 'string' }, description: 'Short, as written by hand: "F1 INDEC, pobreza 1er sem. 2026". Written under the heading "Fuentes" (sources_heading changes it).' },
+              sources_heading: { type: 'string' },
+              letter_height_pt: { type: 'number', description: 'The size to aim for (default the person\'s).' },
+              min_letter_height_pt: { type: 'number', description: 'How small it may go to fit the page (default 6).' },
+              columns: { type: 'integer', enum: [1, 2], description: 'Default: one, two only when it does not fit.' },
+              x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' },
+              seed: { type: 'integer' },
             },
           },
           questions: {
@@ -950,12 +1061,13 @@ function createTools(config) {
       async run(a) {
         const loaded = await load();
         const { style } = loaded;
-        const bytes = readPdf(a.pdf);
+        const bytes = a.pdf === 'blank' || a.pdf === 'blank:a4' ? await blankPdf(a.pdf) : readPdf(a.pdf); // a fresh page for notes
         if (a.answers === undefined || a.answers === null) a.answers = [];
         if (!Array.isArray(a.answers)) throw new Error('answers must be a list of answers.');
         if (a.marks !== undefined && a.marks !== null && !Array.isArray(a.marks)) throw new Error('marks must be a list of marks.');
         if (a.questions !== undefined && a.questions !== null && !Array.isArray(a.questions)) throw new Error('questions must be a list of questions.');
-        if (!a.answers.length && !(a.marks && a.marks.length) && !(a.questions && a.questions.length)) throw new Error('Give at least one answer (answers), one mark (marks) or one question (questions).');
+        if (a.notes !== undefined && a.notes !== null && (typeof a.notes !== 'object' || Array.isArray(a.notes))) throw new Error('notes must be one object: {page, title, sections: [{heading, items}], sources}.');
+        if (!a.answers.length && !(a.marks && a.marks.length) && !(a.questions && a.questions.length) && !a.notes) throw new Error('Give at least one answer (answers), one mark (marks), one question (questions) or a page of notes (notes).');
         const PDFLib = pdfLib();
         const probe = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
         const sizes = probe.getPages().map((p) => {
@@ -964,7 +1076,7 @@ function createTools(config) {
         });
         // where the printed text is: for questions, after_text, the ruled lines, how far a box may grow and the warnings
         let printed = null;
-        if (a.answers.length || (a.questions && a.questions.length)) {
+        if (a.answers.length || (a.questions && a.questions.length) || a.notes) {
           try {
             printed = await inspectPdf(bytes, { minRule: 36 });
           } catch {
@@ -977,8 +1089,9 @@ function createTools(config) {
         // and earlier calls on the same document count too (readMemory)
         const carried = readMemory(path.resolve(a.pdf), loaded);
         const look = Object.assign(lookFrom(a), { fallbackGlyphs: fallbackOn(a), memory: carried.memory });
+        const noted = expandNotes(a, sizes, style, look); // a page of notes laid out as the person lays out notes
         const items = [];
-        const report = [...asked.lines, ...charts];
+        const report = [...noted.lines, ...asked.lines, ...charts];
         const problems = [];
         const texProblems = [];
         const previewJobs = [];
@@ -995,6 +1108,7 @@ function createTools(config) {
           const box = { page, x: pl.x, y, w: pl.width, h, lineStep: pl.step || undefined, text: ans.text, kind, xhPt: ans.letter_height_pt ? clampNum(ans.letter_height_pt, 4, 40, XH0) : XH0, seed: ans.seed === undefined || ans.seed === null || ans.seed === '' ? placeSeed(page, pl.x, y, ans.text) : seedOf(ans.seed, where).seed, auto: ans.shrink_to_fit !== false, minRatio: clampNum(ans.min_size_ratio, 0.3, 1, 0.8) };
           if (ans.same_size !== true) box.xhPt = sizeVary(box.xhPt, box.seed);
           if (ans.angle_deg !== undefined) box.angle = clampNum(ans.angle_deg, -45, 45, 0);
+          if (ans.climb !== undefined) box.climb = clampNum(ans.climb, 0, 1, 1);
           if (ans.redo !== undefined) box.redo = redoOf(ans.redo, where, kind);
           if (ans.stagger === true || a.stagger === true) {
             // start a little in from the left, differently on every answer, and keep the right edge where it was
@@ -1055,6 +1169,7 @@ function createTools(config) {
           if (wantPreview) previewJobs.push({ label, placed });
         });
         if (problems.length || texProblems.length) throw new Error([texProblems.length ? texMessage(texProblems) : '', problems.length ? missingMessage(problems) : ''].filter(Boolean).join('\n\n')); // before a single stroke is drawn
+        markNotes(a, noted, inks); // underlines and boxes round the notes' own ink, now it is known
         report.push(...connectQuestions(a, asked, inks)); // the line from a question's working to its circled letter, now the working's ink is known
         // pen marks: every one is checked (page, rectangle, text found) before anything is drawn
         report.push(...(await marksFor(a, bytes, sizes, items, printed)));

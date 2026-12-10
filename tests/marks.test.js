@@ -300,7 +300,7 @@ test('fill_pdf stops before drawing anything when a mark is wrong', async () => 
   await bad({ marks: [{ page: 1, type: 'circle', x: 10, y: 10 }] }, /mark 1: the circle needs width and height/);
   await bad({ marks: [{ page: 1, type: 'arrow', x1: 10, y1: 10, x2: 10 }] }, /mark 1: the arrow needs x1, y1, x2 and y2/);
   await bad({ marks: [{ page: 1, type: 'arrow', x1: 10, y1: 10, x2: 900, y2: 10 }] }, /outside page 1/);
-  await bad({}, /Give at least one answer \(answers\), one mark \(marks\) or one question \(questions\)/);
+  await bad({}, /Give at least one answer \(answers\), one mark \(marks\), one question \(questions\) or a page of notes \(notes\)/);
 });
 
 test('fill_pdf with notability: true puts the marks into the note as strokes', async () => {

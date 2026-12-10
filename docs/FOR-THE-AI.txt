@@ -67,6 +67,34 @@ Fitting an answer to its box (fill_pdf): too long for the box means, in this ord
   shorten the text; do not hand in a page where answers are at visibly different sizes. Wrapped lines follow the printed ruled
   lines under the box when there are some (see Placing answers); otherwise they are spaced evenly. Look at the page.
 
+NOTES, REFERENCE SHEETS, STUDY GUIDES: USE fill_pdf "notes". Do not place notes line by line with answers: an AI's sheet written
+that way came out as two plain lists running straight down the page, no title set apart, no sections you could see, half the
+page empty, and the sources typed in a printed font. Give the content; the tool lays it out the way the person writes notes
+(their own class notes): the title a little bigger across the top; each section's heading set apart, with a line drawn across
+between topics and now and then a heading underlined; items as short lines with no bullets; a detail indented under its item
+after an arrow; the key fact boxed; every line starting a little off the last; the page filled, into a second column only
+when it must, smaller writing only as a last resort.
+  {"pdf": "blank", "ink": "#151515", "out": "/path/Hoja de referencia.pdf", "notes": {
+    "title": "Hoja de referencia: Argentina",
+    "sections": [
+      {"heading": "1. Industrias", "items": [
+        {"text": "Soja: US$ 21.442 M export.", "source": "F2", "box": true},
+        {"text": "1 de cada 5 dólares export.", "sub": ["1er export. mundial aceite y harina"]},
+        "Vaca Muerta → petróleo y gas (YPF)"]},
+      {"heading": "2. Pobreza", "items": ["32,3% (1er sem. 2026) (F1)", "niños < 14: 44,5%"]}],
+    "sources": ["F1 INDEC, pobreza 1er sem. 2026", "F2 Bloomberg Línea, export. 2025"]}}
+  "pdf": "blank" (or "blank:a4") is a fresh page; give a real PDF and "page" to write on it instead. What is yours to get right:
+  1. Notes, not sentences: key words, numbers, abbreviations (export., sem., mín.), arrows (→), "vs", "≈", "+". If the sheet's
+     instructions say "no complete sentences", none at all.
+  2. Short items: one fact a line, about 35 characters at most, or they wrap. Headings short too ("1. Industrias", not the
+     category's full title).
+  3. Each number once, where it belongs, with its source tag ("(F1)") next to it. Never a section at the end that repeats the
+     numbers already above.
+  4. Box one or two key facts, not more.
+  5. Sources written by hand and short ("F1 INDEC, pobreza 1er sem. 2026"), never URLs, never typed text on the page. If the
+     teacher wants the links, they go in the portfolio, not on the hand-written sheet.
+  6. Follow the sheet's own instructions (what sections, what it may include) before anything here.
+
 MULTIPLE CHOICE: USE fill_pdf "questions". This is the system for placing things the way the person does. You decide WHAT to
 write; the tool decides WHERE, from measurements of the person's own homework (their Derivatives #3, which they could not tell
 apart from a page the tool filled this way except by one circle). Do not work out x and y for a multiple-choice question.

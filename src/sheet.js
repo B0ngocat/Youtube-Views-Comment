@@ -96,7 +96,7 @@
           scrawlBig: h > 3.4 * xhPt, // scrawl's now-and-then much bigger letter only where there is room for it, not on an answer line
           seed: box.seed === undefined ? 1 : box.seed, // 0 is a seed too
           margin: 8,
-        }, redoOpt)
+        }, box.climb !== undefined ? { climb: box.climb } : {}, redoOpt)
       );
       if (box.angle) tilt(lay, box.angle);
       const moved = R.fitLayout(lay, pad);

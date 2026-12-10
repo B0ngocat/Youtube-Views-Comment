@@ -1051,7 +1051,10 @@
     // and it rises a little to the right, as the owner's rows do on paper (1 to 2 degrees; y is down here, so up is negative)
     // Measured on the owner's Derivatives #3 (row bottoms fitted in their vector ink): rows climb a median 4.8 degrees, 4 to 10. A long
     // line of words cannot climb like that (it would reach the line above), so see climbOf. Not on printed ruled lines: it follows them.
-    const rise = () => (hrng && !o.snapLines ? -(0.08 + 0.035 * G.gaussian(hrng)) : 0);
+    // opts.climb (0..1, default 1) scales it: lines of notes stacked close one under another climb less, or each would run into
+    // the one above (the same number is drawn either way, so nothing else moves)
+    const climbBy = o.climb === undefined ? 1 : Math.max(0, Math.min(1, Number(o.climb) || 0));
+    const rise = () => (hrng && !o.snapLines ? -(0.08 + 0.035 * G.gaussian(hrng)) * climbBy : 0);
     // the climb levels off softly after about 1.2 x-heights (a hand drifting up corrects itself): short lines keep the full tilt
     const climbOf = (dxPx) => {
       const c = slope * dxPx;
